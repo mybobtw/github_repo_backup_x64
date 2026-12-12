@@ -1,0 +1,747 @@
+﻿// GitHub 專案備份工具 — Win32 + MSVC。依賴外部 gh / git / 7z。設定存與程式同名的 .xml。
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <commctrl.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <atomic>
+#include <ctime>
+#include <thread>
+
+#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+
+using std::wstring;
+namespace fs = std::filesystem;
+
+enum {
+    IDC_TAB = 100, IDC_LIST, IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP,
+    IDC_OUT, IDC_GIT, IDC_GH, IDC_7Z, IDC_BROWSE, IDC_SAVE, IDC_LOG,
+    IDC_LBL1, IDC_LBL2, IDC_LBL3, IDC_LBL4, IDC_LOGO, IDC_LOGIN, IDC_AUTH, IDC_CHECK, IDC_LBL5, IDC_DAYS,
+    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART
+};
+std::atomic<bool> g_authOk{ false }, g_logging{ false };
+std::atomic<long long> g_authTime{ 0 };            // 授權時間（Unix 秒），存於 XML
+std::atomic<bool> g_schEn{ false };
+std::atomic<int> g_schFreq{ 0 }, g_schDay{ 0 }, g_schHour{ 2 }, g_schMin{ 0 }, g_lastRun{ 0 };   // 排程設定，存於 XML
+int g_lastTry = 0;
+std::atomic<bool> g_autoStart{ false };
+bool g_tray = false, g_quit = false;   // 系統匣狀態；g_quit：使用者從選單要求結束
+std::atomic<int> g_authDays{ 7 };                 // 授權有效天數，存於 XML
+static long long Ttl() { return g_authDays * 86400LL; }
+const UINT WM_AUTH = WM_APP + 4, WM_ENV = WM_APP + 5, WM_CODE = WM_APP + 6, WM_SAVE = WM_APP + 7, WM_TRAY = WM_APP + 8, WM_LOG = WM_APP + 1, WM_DONE = WM_APP + 2, WM_REPOS = WM_APP + 3;
+
+// 每個分頁、按鈕的顏色
+const COLORREF C_TAB[4] = { RGB(33, 110, 200), RGB(40, 150, 80), RGB(215, 120, 20), RGB(150, 70, 160) };
+struct BtnColor { int id; COLORREF c; };
+const BtnColor C_BTN[] = {
+    { IDC_REFRESH, RGB(33, 110, 200) }, { IDC_ALL, RGB(0, 150, 160) }, { IDC_NONE, RGB(110, 120, 130) },
+    { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
+    { IDC_BROWSE, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) },
+};
+
+HWND hMain, hTab, hList, hLog, hOut, hGit, hGh, h7z, hDays, hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext, hAuto;
+HFONT hFont, hBold;
+std::vector<wstring> g_checked;           // 上次勾選的專案（來自 XML）
+std::atomic<bool> g_run{ false }, g_stop{ false };
+wstring g_ini;
+
+// ---------- 開機自動啟動（HKCU\\...\\Run） ----------
+static void ApplyAutoStart() {
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
+    if (g_autoStart) {
+        wchar_t p[MAX_PATH]; GetModuleFileNameW(0, p, MAX_PATH);
+        wstring v = L"\"" + wstring(p) + L"\" /tray";
+        RegSetValueExW(k, L"Github_Backup", 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * 2));
+    } else RegDeleteValueW(k, L"Github_Backup");
+    RegCloseKey(k);
+}
+
+// ---------- XML 設定 ----------
+static std::string ToU8(const wstring& w) {
+    if (w.empty()) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), 0, 0, 0, 0);
+    std::string s(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), s.data(), n, 0, 0);
+    return s;
+}
+static wstring FromU8(const std::string& s) {
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), 0, 0);
+    wstring w(n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), n);
+    return w;
+}
+static wstring Esc(wstring s) {
+    wstring r;
+    for (wchar_t c : s) {
+        if (c == L'&') r += L"&amp;"; else if (c == L'<') r += L"&lt;"; else if (c == L'>') r += L"&gt;"; else r += c;
+    }
+    return r;
+}
+static wstring Unesc(wstring s) {
+    auto rep = [&](const wchar_t* a, const wchar_t* b) {
+        for (size_t p = 0; (p = s.find(a, p)) != wstring::npos; p += wcslen(b)) s.replace(p, wcslen(a), b);
+    };
+    rep(L"&lt;", L"<"); rep(L"&gt;", L">"); rep(L"&amp;", L"&");
+    return s;
+}
+static wstring Tag(const wstring& x, const wstring& t, size_t from = 0, size_t* end = nullptr) {
+    size_t a = x.find(L"<" + t + L">", from);
+    if (a == wstring::npos) return L"";
+    a += t.size() + 2;
+    size_t b = x.find(L"</" + t + L">", a);
+    if (b == wstring::npos) return L"";
+    if (end) *end = b + t.size() + 3;
+    return Unesc(x.substr(a, b - a));
+}
+static wstring GetText(HWND h) {
+    int n = GetWindowTextLengthW(h);
+    wstring s(n + 1, 0);
+    GetWindowTextW(h, s.data(), n + 1);
+    s.resize(n);
+    return s;
+}
+static std::vector<wstring> CheckedNames() {
+    std::vector<wstring> v;
+    int n = ListView_GetItemCount(hList);
+    for (int i = 0; i < n; i++) {
+        if (!ListView_GetCheckState(hList, i)) continue;
+        wchar_t b[512];
+        ListView_GetItemText(hList, i, 0, b, 512);
+        v.push_back(b);
+    }
+    return v;
+}
+static void SaveSettings() {
+    if (ListView_GetItemCount(hList) > 0) g_checked = CheckedNames();
+    {   // 授權天數：限制 1–365
+        int d = _wtoi(GetText(hDays).c_str());
+        g_authDays = d < 1 ? 1 : d > 365 ? 365 : d;
+        SetWindowTextW(hDays, std::to_wstring(g_authDays.load()).c_str());
+    }
+    if (hAuto) { g_autoStart = SendMessageW(hAuto, BM_GETCHECK, 0, 0) == BST_CHECKED; ApplyAutoStart(); }
+    if (hSchEn) {
+        g_schEn = SendMessageW(hSchEn, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        g_schFreq = (int)SendMessageW(hSchFreq, CB_GETCURSEL, 0, 0);
+        g_schDay = (int)SendMessageW(hSchDay, CB_GETCURSEL, 0, 0);
+        SYSTEMTIME st; if (DateTime_GetSystemtime(hSchTime, &st) == GDT_VALID) { g_schHour = st.wHour; g_schMin = st.wMinute; }
+    }
+    std::wostringstream o;
+    o << L"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<settings>\n"
+      << L"  <outputDir>" << Esc(GetText(hOut)) << L"</outputDir>\n"
+      << L"  <gitPath>" << Esc(GetText(hGit)) << L"</gitPath>\n"
+      << L"  <ghPath>" << Esc(GetText(hGh)) << L"</ghPath>\n"
+      << L"  <sevenZipPath>" << Esc(GetText(h7z)) << L"</sevenZipPath>\n"
+      << L"  <authDays>" << g_authDays.load() << L"</authDays>\n"
+      << L"  <autoStart>" << (g_autoStart ? 1 : 0) << L"</autoStart>\n"
+      << L"  <schedEnabled>" << (g_schEn ? 1 : 0) << L"</schedEnabled>\n"
+      << L"  <schedFreq>" << g_schFreq.load() << L"</schedFreq>\n"
+      << L"  <schedDay>" << g_schDay.load() << L"</schedDay>\n"
+      << L"  <schedTime>" << (g_schHour < 10 ? L"0" : L"") << g_schHour.load() << L":" << (g_schMin < 10 ? L"0" : L"") << g_schMin.load() << L"</schedTime>\n"
+      << L"  <lastRun>" << g_lastRun.load() << L"</lastRun>\n"
+      << L"  <authTime>" << g_authTime.load() << L"</authTime>\n  <repos>\n";
+    for (auto& r : g_checked) o << L"    <repo>" << Esc(r) << L"</repo>\n";
+    o << L"  </repos>\n</settings>\n";
+    std::ofstream f(g_ini, std::ios::binary);
+    f << ToU8(o.str());
+}
+static void LoadSettings() {
+    wstring out = L"D:\\GitHubBackup", git = L"git", gh = L"gh", z = L"C:\\Program Files\\7-Zip\\7z.exe";
+    std::ifstream f(g_ini, std::ios::binary);
+    if (f) {
+        std::stringstream ss; ss << f.rdbuf();
+        wstring x = FromU8(ss.str());
+        auto g = [&](const wchar_t* t, wstring& d) { wstring v = Tag(x, t); if (!v.empty()) d = v; };
+        g(L"outputDir", out); g(L"gitPath", git); g(L"ghPath", gh); g(L"sevenZipPath", z);
+        { wstring d = Tag(x, L"authDays"); int n = _wtoi(d.c_str()); g_authDays = n < 1 ? 7 : n > 365 ? 365 : n; }
+        {
+            auto num = [&](const wchar_t* t, int d, int lo, int hi) { wstring v = Tag(x, t); if (v.empty()) return d; int n = _wtoi(v.c_str()); return n < lo || n > hi ? d : n; };
+            g_schEn = num(L"schedEnabled", 0, 0, 1) == 1; g_schFreq = num(L"schedFreq", 0, 0, 1); g_schDay = num(L"schedDay", 0, 0, 6);
+            g_lastRun = num(L"lastRun", 0, 0, 99999999);
+            g_autoStart = num(L"autoStart", 0, 0, 1) == 1;
+            wstring tm = Tag(x, L"schedTime");
+            if (tm.size() == 5 && tm[2] == L':') { int hh = _wtoi(tm.c_str()), mm = _wtoi(tm.c_str() + 3); if (hh >= 0 && hh < 24 && mm >= 0 && mm < 60) { g_schHour = hh; g_schMin = mm; } }
+        }
+        { wstring t = Tag(x, L"authTime"); g_authTime = t.empty() ? 0 : _wtoi64(t.c_str()); }
+        for (size_t p = 0, e = 0;;) {
+            wstring r = Tag(x, L"repo", p, &e);
+            if (e == 0) break;
+            g_checked.push_back(r); p = e; e = 0;
+        }
+    }
+    SendMessageW(hAuto, BM_SETCHECK, g_autoStart ? BST_CHECKED : BST_UNCHECKED, 0); ApplyAutoStart();
+    SendMessageW(hSchEn, BM_SETCHECK, g_schEn ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(hSchFreq, CB_SETCURSEL, g_schFreq, 0); SendMessageW(hSchDay, CB_SETCURSEL, g_schDay, 0);
+    { SYSTEMTIME st; GetLocalTime(&st); st.wHour = g_schHour; st.wMinute = g_schMin; DateTime_SetSystemtime(hSchTime, GDT_VALID, &st); }
+    EnableWindow(hSchDay, g_schFreq == 1);
+    SetWindowTextW(hOut, out.c_str()); SetWindowTextW(hGit, git.c_str());
+    SetWindowTextW(hDays, std::to_wstring(g_authDays.load()).c_str());
+    SetWindowTextW(hGh, gh.c_str());   SetWindowTextW(h7z, z.c_str());
+}
+
+// ---------- 外部程式 ----------
+static int Run(const wstring& cmd, std::string* out) {
+    SECURITY_ATTRIBUTES sa{ sizeof sa, 0, TRUE };
+    HANDLE r, w;
+    if (!CreatePipe(&r, &w, &sa, 0)) return -1;
+    SetHandleInformation(r, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{ sizeof si };
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE; si.hStdOutput = w; si.hStdError = w;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    PROCESS_INFORMATION pi{};
+    wstring c = cmd;
+    BOOL ok = CreateProcessW(0, c.data(), 0, 0, TRUE, CREATE_NO_WINDOW, 0, 0, &si, &pi);
+    CloseHandle(w);
+    if (!ok) { CloseHandle(r); if (out) *out = "無法啟動程式（路徑錯誤？）"; return -1; }
+    char buf[4096]; DWORD n;
+    while (ReadFile(r, buf, sizeof buf, &n, 0) && n) if (out) out->append(buf, n);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess); CloseHandle(pi.hThread); CloseHandle(r);
+    return (int)code;
+}
+static void Log(const wstring& s) { PostMessageW(hMain, WM_LOG, 0, (LPARAM)new wstring(s)); }
+static wstring Q(const wstring& s) { return L"\"" + s + L"\""; }
+
+static void CheckAuth(wstring gh) {
+    std::string o;
+    int rc = Run(Q(gh) + L" auth status -h github.com", &o);
+    wstring w = FromU8(o), msg;
+    g_authOk = (rc == 0);
+    long long now = (long long)time(0);
+    if (rc == 0 && g_authTime != 0 && now - g_authTime > Ttl()) {   // 授權超過 7 天：強制登出
+        std::string lo;
+        Run(Q(gh) + L" auth logout -h github.com", &lo);
+        g_authOk = false; g_authTime = 0;
+        PostMessageW(hMain, WM_SAVE, 0, 0);
+        Log(L"授權已逾期（超過設定天數），已自動登出，請重新登入");
+        PostMessageW(hMain, WM_AUTH, 0, (LPARAM)new wstring(L"● 授權已逾期，請重新登入"));
+        return;
+    }
+    if (rc == 0 && g_authTime == 0) { g_authTime = now; PostMessageW(hMain, WM_SAVE, 0, 0); }   // 既有登入：從現在起算
+    if (rc != 0 && g_authTime != 0) { g_authTime = 0; PostMessageW(hMain, WM_SAVE, 0, 0); }
+    if (rc == 0) {
+        size_t a = w.find(L"account ");
+        wstring u = a == wstring::npos ? L"" : w.substr(a + 8, w.find_first_of(L" \r\n", a + 8) - a - 8);
+        msg = L"● 已登入 GitHub：" + u;
+    } else msg = L"● 未登入（請按「登入 GitHub」）";
+    PostMessageW(hMain, WM_AUTH, 0, (LPARAM)new wstring(msg));
+}
+
+// ---------- 環境檢查 ----------
+static wstring FindTool(const wstring& spec, std::initializer_list<const wchar_t*> fallbacks) {
+    wchar_t buf[MAX_PATH];
+    auto find = [&](const wstring& n) -> wstring {
+        if (n.find_first_of(L"\\/") != wstring::npos) return fs::exists(n) ? n : L"";
+        return SearchPathW(0, n.c_str(), L".exe", MAX_PATH, buf, 0) ? wstring(buf) : L"";
+    };
+    wstring f = find(spec);
+    for (auto* fb : fallbacks) { if (!f.empty()) break; f = find(fb); }
+    return f;
+}
+static bool CheckEnv(bool popup, bool silent = false) {
+    std::vector<wstring> bad;
+    auto fix = [&](HWND ed, const wchar_t* name, std::initializer_list<const wchar_t*> fb, const wchar_t* hint) {
+        wstring cur = GetText(ed), p = FindTool(cur, fb);
+        if (p.empty()) { bad.push_back(wstring(L"找不到 ") + name + L"\n    安裝：" + hint); return wstring(); }
+        if (p != cur) SetWindowTextW(ed, p.c_str());
+        return p;
+    };
+    wstring git = fix(hGit, L"git", { L"C:\\Program Files\\Git\\cmd\\git.exe" }, L"winget install --id Git.Git");
+    fix(hGh, L"gh（GitHub CLI）", { L"C:\\Program Files\\GitHub CLI\\gh.exe" }, L"winget install --id GitHub.cli");
+    fix(h7z, L"7z.exe（7-Zip）", { L"C:\\Program Files\\7-Zip\\7z.exe", L"C:\\Program Files (x86)\\7-Zip\\7z.exe", L"7za" },
+        L"winget install --id 7zip.7zip");
+    if (!git.empty()) {   // 讓 gh 找得到 git
+        wstring dir = fs::path(git).parent_path().wstring();
+        wchar_t cur[32767]; GetEnvironmentVariableW(L"PATH", cur, 32767);
+        if (!wcsstr(cur, dir.c_str())) SetEnvironmentVariableW(L"PATH", (dir + L";" + cur).c_str());
+    }
+    wstring out = GetText(hOut);
+    std::error_code ec;
+    fs::create_directories(out, ec);
+    wstring probe = out + L"\\.write_test";
+    HANDLE hf = out.empty() ? INVALID_HANDLE_VALUE : CreateFileW(probe.c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, 0);
+    if (hf == INVALID_HANDLE_VALUE) bad.push_back(L"備份資料夾無法建立或寫入：" + out + L"\n    請在設定頁改選其他資料夾");
+    else {
+        CloseHandle(hf);
+        ULARGE_INTEGER fr;
+        if (GetDiskFreeSpaceExW(out.c_str(), &fr, 0, 0) && fr.QuadPart < (1ULL << 30))
+            bad.push_back(L"備份資料夾所在磁碟剩餘空間不足 1 GB");
+    }
+    if (bad.empty()) { if (popup) MessageBoxW(hMain, L"環境檢查通過：git、gh、7z、備份資料夾皆正常。", L"環境檢查", MB_ICONINFORMATION); return true; }
+    wstring m = L"環境檢查發現問題：\n\n";
+    for (auto& b : bad) m += L"• " + b + L"\n";
+    m += L"\n處理後請到「設定」頁按「檢查環境」重新確認。";
+    PostMessageW(hMain, WM_LOG, 0, (LPARAM)new wstring(m));
+    if (!silent) MessageBoxW(hMain, m.c_str(), L"環境檢查", MB_ICONWARNING);
+    return false;
+}
+
+static void ListRepos(wstring gh) {
+    std::string out;
+    int rc = Run(Q(gh) + L" repo list --limit 1000 --json nameWithOwner --jq \".[].nameWithOwner\"", &out);
+    if (rc != 0) { Log(L"取得專案失敗（請先執行 gh auth login）：" + FromU8(out)); PostMessageW(hMain, WM_REPOS, 0, 0); return; }
+    auto* v = new std::vector<wstring>;
+    std::istringstream is(out); std::string line;
+    while (std::getline(is, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty()) v->push_back(FromU8(line));
+    }
+    Log(L"已取得 " + std::to_wstring(v->size()) + L" 個專案");
+    PostMessageW(hMain, WM_REPOS, 0, (LPARAM)v);
+}
+
+static void Login(wstring gh) {
+    g_logging = true;
+    Log(L"啟動 GitHub 登入…");
+    SECURITY_ATTRIBUTES sa{ sizeof sa, 0, TRUE };
+    HANDLE outR, outW, inR, inW;
+    CreatePipe(&outR, &outW, &sa, 0); CreatePipe(&inR, &inW, &sa, 0);
+    SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0); SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{ sizeof si };
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+    si.hStdOutput = outW; si.hStdError = outW; si.hStdInput = inR;
+    PROCESS_INFORMATION pi{};
+    wstring c = Q(gh) + L" auth login -h github.com -p https -w";
+    BOOL ok = CreateProcessW(0, c.data(), 0, 0, TRUE, CREATE_NO_WINDOW, 0, 0, &si, &pi);
+    CloseHandle(outW); CloseHandle(inR);
+    if (!ok) { CloseHandle(outR); CloseHandle(inW); Log(L"無法啟動 gh，請檢查設定頁的 gh 路徑"); g_logging = false; return; }
+    std::string all, buf(4096, 0); DWORD n; bool sent = false;
+    while (ReadFile(outR, buf.data(), (DWORD)buf.size(), &n, 0) && n) {
+        std::string chunk(buf.data(), n);
+        all += chunk;
+        Log(FromU8(chunk));
+        size_t k = all.find("code (");
+        size_t e = k == std::string::npos ? k : all.find(')', k);
+        if (!sent && e != std::string::npos) {
+            PostMessageW(hMain, WM_CODE, 0, (LPARAM)new wstring(FromU8(all.substr(k + 6, e - k - 6))));
+            ShellExecuteW(0, L"open", L"https://github.com/login/device", 0, 0, SW_SHOWNORMAL);   // 開啟預設瀏覽器
+            sent = true;
+        }
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess); CloseHandle(pi.hThread); CloseHandle(outR); CloseHandle(inW);
+    g_logging = false;
+    if (code) { Log(L"登入未完成"); CheckAuth(gh); return; }
+    Log(L"登入成功"); g_authTime = (long long)time(0); PostMessageW(hMain, WM_SAVE, 0, 0); CheckAuth(gh); ListRepos(gh);
+}
+
+static void Logout(wstring gh) {
+    std::string o;
+    int rc = Run(Q(gh) + L" auth logout -h github.com", &o);
+    if (rc) { Log(L"登出失敗：" + FromU8(o)); return; }
+    g_authTime = 0; PostMessageW(hMain, WM_SAVE, 0, 0);
+    Log(L"已登出 GitHub");
+    PostMessageW(hMain, WM_REPOS, 0, (LPARAM)new std::vector<wstring>);   // 清空專案清單
+    CheckAuth(gh);
+}
+
+static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstring z) {
+    SYSTEMTIME t; GetLocalTime(&t);
+    wchar_t d[16]; swprintf_s(d, L"%04d%02d%02d", t.wYear, t.wMonth, t.wDay);
+    std::error_code ec;
+    fs::create_directories(outDir, ec);
+    int ok = 0;
+    for (auto& full : repos) {
+        if (g_stop) { Log(L"已停止"); break; }
+        wstring name = full.substr(full.find(L'/') + 1);
+        wstring tmp = outDir + L"\\_tmp_" + name, arc = outDir + L"\\" + d + L"_" + name + L".7z";
+        Log(L"▶ " + full + L"：複製中…");
+        fs::remove_all(tmp, ec); fs::remove(arc, ec);
+        std::string o;
+        int rc = Run(Q(gh) + L" repo clone " + Q(full) + L" " + Q(tmp + L"\\" + name), &o);
+        if (rc) { Log(L"✘ 複製失敗：" + FromU8(o)); fs::remove_all(tmp, ec); continue; }
+        Log(L"  壓縮中…");
+        o.clear();
+        rc = Run(Q(z) + L" a -t7z -mx=5 " + Q(arc) + L" " + Q(tmp + L"\\" + name), &o);
+        fs::remove_all(tmp, ec);
+        if (rc) { Log(L"✘ 壓縮失敗：" + FromU8(o)); continue; }
+        Log(L"✔ 完成：" + arc); ok++;
+    }
+    Log(L"結束：成功 " + std::to_wstring(ok) + L" / " + std::to_wstring(repos.size()));
+    PostMessageW(hMain, WM_DONE, 0, 0);
+}
+
+// ---------- UI ----------
+static HWND Mk(const wchar_t* cls, const wchar_t* txt, DWORD st, int id, DWORD ex = 0) {
+    return CreateWindowExW(ex, cls, txt, WS_CHILD | st, 0, 0, 0, 0, hMain, (HMENU)(INT_PTR)id, 0, 0);
+}
+static std::vector<HWND> g_pg[4];
+static void ShowPage(int p) {
+    for (int i = 0; i < 4; i++) for (HWND h : g_pg[i]) ShowWindow(h, i == p ? SW_SHOW : SW_HIDE);
+}
+static void Layout() {
+    RECT rc; GetClientRect(hMain, &rc);
+    int W = rc.right, H = rc.bottom;
+    MoveWindow(hTab, 8, 8, W - 16, H - 16, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_LOGIN), W - 20 - 24 - 8 - 100, 5, 100, 28, TRUE);   // 登入/登出：各頁籤都可見
+    MoveWindow(GetDlgItem(hMain, IDC_AUTH), 380, 9, W - 380 - 60 - 116, 20, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_LOGO), W - 20 - 24, 5, 24, 24, TRUE);
+    int x = 20, y = 52, w = W - 40;
+    MoveWindow(hList, x, y, w, H - y - 70, TRUE);
+    int by = H - 56, bw = 96;
+    int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP };
+    for (int i = 0; i < 5; i++) MoveWindow(GetDlgItem(hMain, ids[i]), x + i * (bw + 8), by, bw, 32, TRUE);
+    // 設定頁
+    struct { int lbl, ed; } rows[] = { { IDC_LBL1, IDC_OUT }, { IDC_LBL2, IDC_GIT }, { IDC_LBL3, IDC_GH }, { IDC_LBL4, IDC_7Z }, { IDC_LBL5, IDC_DAYS } };
+    for (int i = 0; i < 5; i++) {
+        int ry = 60 + i * 44;
+        MoveWindow(GetDlgItem(hMain, rows[i].lbl), x, ry + 4, 135, 22, TRUE);
+        MoveWindow(GetDlgItem(hMain, rows[i].ed), x + 140, ry, i == 4 ? 80 : w - 140 - (i == 0 ? 110 : 0), 26, TRUE);
+    }
+    MoveWindow(hAuto, x, 60 + 5 * 44 + 2, w, 24, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_BROWSE), W - 20 - 100, 60, 100, 26, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_SAVE), x, 60 + 6 * 44 + 10, 120, 32, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_CHECK), x + 130, 60 + 6 * 44 + 10, 120, 32, TRUE);
+    MoveWindow(hLog, x, y, w, H - y - 20, TRUE);
+    // 排程頁
+    MoveWindow(hSchEn, x, 60, w, 24, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_SCH_L1), x, 108, 100, 22, TRUE);  MoveWindow(hSchFreq, x + 110, 104, 140, 200, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_SCH_L2), x, 152, 100, 22, TRUE);  MoveWindow(hSchDay, x + 110, 148, 140, 200, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_SCH_L3), x, 196, 100, 22, TRUE);  MoveWindow(hSchTime, x + 110, 192, 100, 26, TRUE);
+    MoveWindow(hSchNext, x, 240, w, 22, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_SCH_NOTE), x, 268, w, 44, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_SCH_NOW), x, 324, 140, 32, TRUE);
+}
+static void SetBusy(bool b) {
+    g_run = b;
+    EnableWindow(GetDlgItem(hMain, IDC_START), !b);
+    EnableWindow(GetDlgItem(hMain, IDC_REFRESH), !b);
+    EnableWindow(GetDlgItem(hMain, IDC_STOP), b);
+}
+static void Fill(HDC dc, RECT r, COLORREF c) { HBRUSH b = CreateSolidBrush(c); FillRect(dc, &r, b); DeleteObject(b); }
+static COLORREF Dark(COLORREF c, int k) { return RGB(max(0, GetRValue(c) - k), max(0, GetGValue(c) - k), max(0, GetBValue(c) - k)); }
+static COLORREF Light(COLORREF c) { return RGB((GetRValue(c) + 255 * 2) / 3, (GetGValue(c) + 255 * 2) / 3, (GetBValue(c) + 255 * 2) / 3); }
+
+static void DrawItem(DRAWITEMSTRUCT* d) {
+    wchar_t txt[64]; RECT r = d->rcItem; COLORREF bg, fg = RGB(255, 255, 255);
+    if (d->CtlID == IDC_TAB) {
+        TCITEMW ti{ TCIF_TEXT }; ti.pszText = txt; ti.cchTextMax = 64;
+        TabCtrl_GetItem(hTab, d->itemID, &ti);
+        bool sel = (d->itemState & ODS_SELECTED) != 0;
+        bg = sel ? C_TAB[d->itemID] : Light(C_TAB[d->itemID]);
+        if (!sel) fg = Dark(C_TAB[d->itemID], 40);
+    } else {
+        GetWindowTextW(d->hwndItem, txt, 64);
+        bg = RGB(150, 150, 150);
+        for (auto& b : C_BTN) if (b.id == (int)d->CtlID) bg = b.c;
+        if (d->itemState & ODS_DISABLED) bg = RGB(190, 190, 190);
+        else if (d->itemState & ODS_SELECTED) bg = Dark(bg, 40);
+    }
+    if (d->CtlID == IDC_TAB) {   // 圓角頁籤
+        Fill(d->hDC, r, GetSysColor(COLOR_BTNFACE));
+        HBRUSH br = CreateSolidBrush(bg); HGDIOBJ ob = SelectObject(d->hDC, br), op = SelectObject(d->hDC, GetStockObject(NULL_PEN));
+        RoundRect(d->hDC, r.left + 2, r.top + 2, r.right - 1, r.bottom - 1, 16, 16);
+        SelectObject(d->hDC, ob); SelectObject(d->hDC, op); DeleteObject(br);
+    } else {   // 圓角按鈕
+        Fill(d->hDC, r, GetSysColor(COLOR_BTNFACE));
+        HBRUSH br = CreateSolidBrush(bg); HGDIOBJ ob = SelectObject(d->hDC, br), op = SelectObject(d->hDC, GetStockObject(NULL_PEN));
+        RoundRect(d->hDC, r.left, r.top, r.right + 1, r.bottom + 1, 12, 12);
+        SelectObject(d->hDC, ob); SelectObject(d->hDC, op); DeleteObject(br);
+    }
+    SetBkMode(d->hDC, TRANSPARENT); SetTextColor(d->hDC, fg);
+    SelectObject(d->hDC, hBold);
+    DrawTextW(d->hDC, txt, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+}
+
+// ---------- 排程 ----------
+static bool StartBackup(bool sched) {
+    if (g_run) return false;
+    auto sel = ListView_GetItemCount(hList) > 0 ? CheckedNames() : g_checked;
+    auto skip = [&](const wchar_t* why, const wchar_t* title, UINT icon) {
+        if (sched) Log(wstring(L"⏰ 排程略過：") + why); else MessageBoxW(hMain, why, title, icon);
+        return false;
+    };
+    if (sel.empty()) return skip(L"請先勾選要備份的專案。", L"提示", MB_ICONINFORMATION);
+    if (!CheckEnv(false, sched)) { if (sched) Log(L"⏰ 排程略過：環境檢查未通過"); return false; }
+    if (g_authTime != 0 && (long long)time(0) - g_authTime > Ttl()) {
+        std::thread([gh = GetText(hGh)] { CheckAuth(gh); }).detach();
+        return skip(L"GitHub 授權已逾期，需重新登入。", L"授權過期", MB_ICONWARNING);
+    }
+    if (!g_authOk) return skip(L"尚未登入 GitHub，請先按「登入 GitHub」。", L"提示", MB_ICONWARNING);
+    SaveSettings(); g_stop = false; SetBusy(true);
+    if (sched) Log(L"⏰ 排程啟動備份");
+    else { TabCtrl_SetCurSel(hTab, 2); ShowPage(2); }
+    std::thread(Backup, sel, GetText(hOut), GetText(hGh), GetText(h7z)).detach();
+    return true;
+}
+static void UpdateNext() {
+    wstring t = L"下次執行：排程未啟用";
+    if (g_schEn) {
+        const ULONGLONG DAY = 864000000000ULL;
+        auto toU = [](const SYSTEMTIME& st) { FILETIME f; SystemTimeToFileTime(&st, &f); return ((ULONGLONG)f.dwHighDateTime << 32) | f.dwLowDateTime; };
+        SYSTEMTIME now; GetLocalTime(&now);
+        SYSTEMTIME c = now; c.wHour = g_schHour; c.wMinute = g_schMin; c.wSecond = 0; c.wMilliseconds = 0;
+        ULONGLONG u = toU(c), n = toU(now);
+        for (int i = 0; i < 9; i++, u += DAY) {
+            FILETIME f{ (DWORD)u, (DWORD)(u >> 32) }; SYSTEMTIME cs; FileTimeToSystemTime(&f, &cs);
+            if (u > n && (g_schFreq == 0 || cs.wDayOfWeek == (WORD)((g_schDay + 1) % 7))) {
+                const wchar_t* wd[] = { L"日", L"一", L"二", L"三", L"四", L"五", L"六" };
+                wchar_t b[64]; swprintf_s(b, L"下次執行：%04d-%02d-%02d（週%s） %02d:%02d", cs.wYear, cs.wMonth, cs.wDay, wd[cs.wDayOfWeek], cs.wHour, cs.wMinute);
+                t = b; break;
+            }
+        }
+    }
+    SetWindowTextW(hSchNext, t.c_str());
+}
+static void SchChanged() { SaveSettings(); EnableWindow(hSchDay, g_schFreq == 1); UpdateNext(); }
+static void SchedTick() {
+    UpdateNext();
+    if (!g_schEn || g_run || g_logging) return;
+    SYSTEMTIME st; GetLocalTime(&st);
+    if (g_schFreq == 1 && st.wDayOfWeek != (WORD)((g_schDay + 1) % 7)) return;
+    int today = st.wYear * 10000 + st.wMonth * 100 + st.wDay;
+    if (today == g_lastRun || today == g_lastTry) return;
+    if (st.wHour * 60 + st.wMinute < g_schHour * 60 + g_schMin) return;
+    g_lastTry = today;                       // 當天只嘗試一次，失敗不重試
+    if (StartBackup(true)) { g_lastRun = today; SaveSettings(); }
+}
+
+// ---------- 系統匣 ----------
+static void TrayAdd() {
+    if (g_tray) return;
+    NOTIFYICONDATAW n{ sizeof n }; n.hWnd = hMain; n.uID = 1; n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; n.uCallbackMessage = WM_TRAY;
+    n.hIcon = (HICON)LoadImageW(GetModuleHandleW(0), MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, 0);
+    wcscpy_s(n.szTip, L"GitHub 專案備份工具（排程待命中）");
+    g_tray = Shell_NotifyIconW(NIM_ADD, &n) != FALSE;
+}
+static void TrayDel() {
+    if (!g_tray) return;
+    NOTIFYICONDATAW n{ sizeof n }; n.hWnd = hMain; n.uID = 1;
+    Shell_NotifyIconW(NIM_DELETE, &n); g_tray = false;
+}
+static void TrayBalloon(const wchar_t* msg) {
+    if (!g_tray) return;
+    NOTIFYICONDATAW n{ sizeof n }; n.hWnd = hMain; n.uID = 1; n.uFlags = NIF_INFO;
+    wcscpy_s(n.szInfoTitle, L"GitHub 專案備份工具"); wcscpy_s(n.szInfo, msg); n.dwInfoFlags = NIIF_INFO;
+    Shell_NotifyIconW(NIM_MODIFY, &n);
+}
+static void Restore() {
+    ShowWindow(hMain, IsIconic(hMain) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(hMain);
+    TrayDel();
+}
+
+// 自繪頁籤列：圓角頂端、無系統邊框，底下一條選中頁籤顏色的底線
+static LRESULT CALLBACK TabProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+    if (m == WM_ERASEBKGND) return 1;
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
+        RECT cr; GetClientRect(h, &cr);
+        Fill(dc, cr, GetSysColor(COLOR_BTNFACE));
+        int sel = TabCtrl_GetCurSel(h), n = TabCtrl_GetItemCount(h);
+        SelectObject(dc, hBold); SetBkMode(dc, TRANSPARENT);
+        RECT last{};
+        for (int i = 0; i < n; i++) {
+            RECT r; TabCtrl_GetItemRect(h, i, &r);
+            bool s = i == sel;
+            COLORREF bg = s ? C_TAB[i] : Light(C_TAB[i]);
+            RECT t = r; t.right -= 2; if (!s) t.top += 4;
+            int sv = SaveDC(dc);
+            IntersectClipRect(dc, t.left, t.top, t.right, t.bottom);
+            HBRUSH br = CreateSolidBrush(bg);
+            SelectObject(dc, br); SelectObject(dc, GetStockObject(NULL_PEN));
+            RoundRect(dc, t.left, t.top, t.right, t.bottom + 12, 14, 14);   // 底部超出裁切區 → 只有上緣圓角
+            RestoreDC(dc, sv); DeleteObject(br);
+            wchar_t txt[64]; TCITEMW ti{ TCIF_TEXT }; ti.pszText = txt; ti.cchTextMax = 64; TabCtrl_GetItem(h, i, &ti);
+            SetTextColor(dc, s ? RGB(255, 255, 255) : Dark(C_TAB[i], 50));
+            DrawTextW(dc, txt, -1, &t, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            last = r;
+        }
+        RECT ln{ cr.left, last.bottom - 2, cr.right, last.bottom + 1 };
+        Fill(dc, ln, C_TAB[sel < 0 ? 0 : sel]);
+        EndPaint(h, &ps); return 0;
+    }
+    return DefSubclassProc(h, m, w, l);
+}
+
+static void Create() {
+    INITCOMMONCONTROLSEX ic{ sizeof ic, ICC_WIN95_CLASSES | ICC_DATE_CLASSES }; InitCommonControlsEx(&ic);
+    hFont = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft JhengHei UI");
+    hBold = CreateFontW(-14, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft JhengHei UI");
+    hTab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | TCS_BUTTONS | TCS_FIXEDWIDTH | TCS_FOCUSNEVER | WS_CLIPSIBLINGS,
+                           0, 0, 0, 0, hMain, (HMENU)IDC_TAB, 0, 0);
+    SetWindowSubclass(hTab, TabProc, 1, 0);
+    const wchar_t* names[] = { L"專案備份", L"設定", L"執行記錄", L"排程" };
+    for (int i = 0; i < 4; i++) { TCITEMW ti{ TCIF_TEXT }; ti.pszText = (LPWSTR)names[i]; TabCtrl_InsertItem(hTab, i, &ti); }
+    TabCtrl_SetItemSize(hTab, 90, 28);
+    Mk(L"STATIC", L"● 檢查登入狀態…", SS_RIGHT | WS_VISIBLE, IDC_AUTH);
+    Mk(L"BUTTON", L"登入 GitHub", BS_OWNERDRAW | WS_TABSTOP | WS_VISIBLE, IDC_LOGIN);   // 不屬於任何分頁
+    HWND logo = Mk(L"STATIC", L"", SS_ICON | WS_VISIBLE, IDC_LOGO);
+    SendMessageW(logo, STM_SETICON, (WPARAM)LoadImageW(GetModuleHandleW(0), MAKEINTRESOURCEW(1), IMAGE_ICON, 24, 24, 0), 0);
+    hList = Mk(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_NOCOLUMNHEADER | WS_BORDER, IDC_LIST);
+    ListView_SetExtendedListViewStyle(hList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
+    LVCOLUMNW col{ LVCF_WIDTH, 0, 600 }; ListView_InsertColumn(hList, 0, &col);
+    g_pg[0] = { hList };
+    const struct { int id; const wchar_t* t; } bt[] = { { IDC_REFRESH, L"重新整理" }, { IDC_ALL, L"全選" }, { IDC_NONE, L"全不選" },
+                                                          { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" } };
+    for (auto& b : bt) g_pg[0].push_back(Mk(L"BUTTON", b.t, BS_OWNERDRAW | WS_TABSTOP, b.id));
+    const struct { int id; const wchar_t* t; } lb[] = { { IDC_LBL1, L"備份資料夾" }, { IDC_LBL2, L"git 路徑" }, { IDC_LBL3, L"gh 路徑" }, { IDC_LBL4, L"7z 路徑" }, { IDC_LBL5, L"授權有效天數" } };
+    for (auto& l : lb) g_pg[1].push_back(Mk(L"STATIC", l.t, 0, l.id));
+    hOut = Mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_OUT, WS_EX_CLIENTEDGE);
+    hGit = Mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_GIT, WS_EX_CLIENTEDGE);
+    hGh = Mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_GH, WS_EX_CLIENTEDGE);
+    h7z = Mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_7Z, WS_EX_CLIENTEDGE);
+    hDays = Mk(L"EDIT", L"", ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_DAYS, WS_EX_CLIENTEDGE);
+    SendMessageW(hDays, EM_SETLIMITTEXT, 3, 0);
+    hAuto = Mk(L"BUTTON", L"開機時自動啟動（縮在系統匣待命，需啟用排程）", BS_AUTOCHECKBOX | WS_TABSTOP, IDC_AUTOSTART);
+    for (HWND h : { hOut, hGit, hGh, h7z, hDays, hAuto }) g_pg[1].push_back(h);
+    g_pg[1].push_back(Mk(L"BUTTON", L"瀏覽…", BS_OWNERDRAW | WS_TABSTOP, IDC_BROWSE));
+    g_pg[1].push_back(Mk(L"BUTTON", L"檢查環境", BS_OWNERDRAW | WS_TABSTOP, IDC_CHECK));
+    g_pg[1].push_back(Mk(L"BUTTON", L"儲存設定", BS_OWNERDRAW | WS_TABSTOP, IDC_SAVE));
+    hLog = Mk(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, IDC_LOG, WS_EX_CLIENTEDGE);
+    g_pg[2] = { hLog };
+    hSchEn = Mk(L"BUTTON", L"啟用排程備份（備份「專案備份」頁勾選的專案）", BS_AUTOCHECKBOX | WS_TABSTOP, IDC_SCH_EN);
+    hSchFreq = Mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, IDC_SCH_FREQ);
+    hSchDay = Mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, IDC_SCH_DAY);
+    for (auto t : { L"每日", L"每週" }) SendMessageW(hSchFreq, CB_ADDSTRING, 0, (LPARAM)t);
+    for (auto t : { L"週一", L"週二", L"週三", L"週四", L"週五", L"週六", L"週日" }) SendMessageW(hSchDay, CB_ADDSTRING, 0, (LPARAM)t);
+    hSchTime = Mk(L"SysDateTimePick32", L"", DTS_TIMEFORMAT | DTS_UPDOWN | WS_TABSTOP, IDC_SCH_TIME);
+    DateTime_SetFormat(hSchTime, L"HH:mm");
+    hSchNext = Mk(L"STATIC", L"", 0, IDC_SCH_NEXT);
+    g_pg[3] = { hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext,
+                Mk(L"STATIC", L"頻率", 0, IDC_SCH_L1), Mk(L"STATIC", L"星期", 0, IDC_SCH_L2), Mk(L"STATIC", L"時間", 0, IDC_SCH_L3),
+                Mk(L"STATIC", L"程式需保持開啟才會執行。開啟時若已超過排程時間且當天尚未備份，會立即補跑一次。", 0, IDC_SCH_NOTE),
+                Mk(L"BUTTON", L"立即執行備份", BS_OWNERDRAW | WS_TABSTOP, IDC_SCH_NOW) };
+    EnumChildWindows(hMain, [](HWND h, LPARAM) -> BOOL { SendMessageW(h, WM_SETFONT, (WPARAM)hFont, TRUE); return TRUE; }, 0);
+    LoadSettings();
+    SetBusy(false);
+    Layout(); ShowPage(0);
+    PostMessageW(hMain, WM_ENV, 0, 0);
+    UpdateNext(); SetTimer(hMain, 1, 20000, 0);
+}
+
+static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_CREATE: hMain = h; Create(); return 0;
+    case WM_SIZE: if (hTab) Layout(); return 0;
+    case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = { 820, 420 }; return 0;
+    case WM_DRAWITEM: DrawItem((DRAWITEMSTRUCT*)l); return TRUE;
+    case WM_NOTIFY:
+        if (((NMHDR*)l)->idFrom == IDC_TAB && ((NMHDR*)l)->code == TCN_SELCHANGE) ShowPage(TabCtrl_GetCurSel(hTab));
+        else if (((NMHDR*)l)->idFrom == IDC_SCH_TIME && ((NMHDR*)l)->code == DTN_DATETIMECHANGE) SchChanged();
+        return 0;
+    case WM_TIMER: if (w == 1) SchedTick(); return 0;
+    case WM_COMMAND:
+        switch (LOWORD(w)) {
+        case IDC_REFRESH: Log(L"取得專案清單…"); std::thread([gh = GetText(hGh)] { CheckAuth(gh); ListRepos(gh); }).detach(); break;
+        case IDC_CHECK: CheckEnv(true); break;
+        case IDC_LOGIN:
+            if (g_run) { MessageBoxW(h, L"備份進行中，無法登出。", L"提示", MB_ICONINFORMATION); break; }
+            if (g_authOk) {
+                if (MessageBoxW(h, L"確定要登出 GitHub？登出後需重新授權才能備份。", L"登出", MB_YESNO | MB_ICONQUESTION) == IDYES)
+                    std::thread(Logout, GetText(hGh)).detach();
+                break;
+            }
+            if (!CheckEnv(false)) break; std::thread(Login, GetText(hGh)).detach(); break;
+        case IDC_ALL: case IDC_NONE:
+            for (int i = 0, n = ListView_GetItemCount(hList); i < n; i++) ListView_SetCheckState(hList, i, LOWORD(w) == IDC_ALL);
+            break;
+        case IDC_START: case IDC_SCH_NOW: StartBackup(false); break;
+        case IDC_SCH_EN: SchChanged(); break;
+        case IDC_AUTOSTART: SaveSettings(); break;
+        case IDC_SCH_FREQ: case IDC_SCH_DAY: if (HIWORD(w) == CBN_SELCHANGE) SchChanged(); break;
+        case IDC_STOP: g_stop = true; Log(L"將於目前專案完成後停止…"); break;
+        case IDC_SAVE: SaveSettings(); MessageBoxW(h, L"設定已儲存。", L"提示", MB_ICONINFORMATION); break;
+        case IDC_BROWSE: {
+            wchar_t p[MAX_PATH]; BROWSEINFOW bi{}; bi.hwndOwner = h; bi.pszDisplayName = p; bi.lpszTitle = L"選擇備份資料夾";
+            bi.ulFlags = BIF_NEWDIALOGSTYLE | BIF_RETURNONLYFSDIRS;
+            if (PIDLIST_ABSOLUTE id = SHBrowseForFolderW(&bi)) { SHGetPathFromIDListW(id, p); SetWindowTextW(hOut, p); CoTaskMemFree(id); }
+            break; }
+        }
+        return 0;
+    case WM_LOG: {
+        auto* s = (wstring*)l;
+        int n = GetWindowTextLengthW(hLog);
+        SendMessageW(hLog, EM_SETSEL, n, n);
+        SendMessageW(hLog, EM_REPLACESEL, FALSE, (LPARAM)(*s + L"\r\n").c_str());
+        delete s; return 0; }
+    case WM_REPOS: {
+        auto* v = (std::vector<wstring>*)l;
+        if (v) {
+            ListView_DeleteAllItems(hList);
+            int i = 0;
+            for (auto& r : *v) {
+                LVITEMW it{ LVIF_TEXT, i }; it.pszText = (LPWSTR)r.c_str();
+                ListView_InsertItem(hList, &it);
+                for (auto& c : g_checked) if (c == r) { ListView_SetCheckState(hList, i, TRUE); break; }
+                i++;
+            }
+            delete v;
+        }
+        return 0; }
+    case WM_AUTH: { auto* s = (wstring*)l; SetWindowTextW(GetDlgItem(h, IDC_LOGIN), g_authOk ? L"登出 GitHub" : L"登入 GitHub");
+            if (!g_logging) SetWindowTextW(GetDlgItem(h, IDC_AUTH), s->c_str()); delete s; return 0; }
+    case WM_CTLCOLORSTATIC:
+        if ((HWND)l == GetDlgItem(h, IDC_AUTH)) {
+            SetTextColor((HDC)w, g_authOk ? RGB(30, 130, 60) : RGB(200, 50, 50)); SetBkMode((HDC)w, TRANSPARENT);
+            return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
+        }
+        break;
+    case WM_CODE: {
+        auto* c = (wstring*)l;
+        if (OpenClipboard(h)) {
+            EmptyClipboard();
+            HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (c->size() + 1) * 2);
+            memcpy(GlobalLock(g), c->c_str(), (c->size() + 1) * 2); GlobalUnlock(g);
+            SetClipboardData(CF_UNICODETEXT, g); CloseClipboard();
+        }
+        g_authOk = false;
+        SetWindowTextW(GetDlgItem(h, IDC_AUTH), (L"● 請在瀏覽器輸入代碼：" + *c + L"（已複製）").c_str());
+        TabCtrl_SetCurSel(hTab, 2); ShowPage(2);
+        delete c; return 0; }
+    case WM_SAVE: SaveSettings(); return 0;
+    case WM_ENV: CheckEnv(false); std::thread([gh = GetText(hGh)] { CheckAuth(gh); ListRepos(gh); }).detach(); return 0;
+    case WM_DONE: SetBusy(false); if (!IsWindowVisible(h)) TrayBalloon(L"備份已結束，詳見「執行記錄」。"); return 0;
+    case WM_TRAY:
+        if (LOWORD(l) == WM_LBUTTONDBLCLK) Restore();
+        else if (LOWORD(l) == WM_RBUTTONUP) {
+            HMENU mn = CreatePopupMenu();
+            AppendMenuW(mn, MF_STRING, 1, L"開啟");
+            AppendMenuW(mn, MF_STRING, 2, L"結束");
+            POINT pt; GetCursorPos(&pt); SetForegroundWindow(h);
+            int c = TrackPopupMenu(mn, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, 0);
+            DestroyMenu(mn);
+            if (c == 1) Restore();
+            else if (c == 2) { g_quit = true; Restore(); PostMessageW(h, WM_CLOSE, 0, 0); }
+        }
+        return 0;
+    case WM_CLOSE:
+        if (g_schEn && !g_quit) { SaveSettings(); ShowWindow(h, SW_HIDE); TrayAdd(); if (g_tray) { TrayBalloon(L"已縮到系統匣，排程持續執行。右鍵圖示可結束。"); return 0; } ShowWindow(h, SW_SHOW); }
+        if (g_run && MessageBoxW(h, L"備份進行中，確定要結束？", L"確認", MB_YESNO | MB_ICONQUESTION) != IDYES) return 0;
+        SaveSettings(); DestroyWindow(h); return 0;
+    case WM_DESTROY: TrayDel(); PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int show) {
+    CreateMutexW(0, TRUE, L"Github_Backup_SingleInstance");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {   // 已在執行：喚回既有視窗
+        if (HWND e = FindWindowW(L"Github_Backup", 0)) PostMessageW(e, WM_TRAY, 0, WM_LBUTTONDBLCLK);
+        return 0;
+    }
+    wchar_t p[MAX_PATH]; GetModuleFileNameW(0, p, MAX_PATH);
+    fs::path exe(p), old = exe.parent_path() / L"backup_settings.xml";
+    g_ini = exe.replace_extension(L".xml").wstring();       // 設定檔主檔名與程式相同
+    std::error_code ec;
+    if (fs::exists(old, ec) && !fs::exists(g_ini, ec)) fs::rename(old, g_ini, ec);   // 沿用舊設定
+    WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"Github_Backup";
+    wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1)); wc.hCursor = LoadCursor(0, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    RegisterClassW(&wc);
+    HWND w = CreateWindowW(L"Github_Backup", L"GitHub 專案備份工具", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 820, 580, 0, 0, hi, 0);
+    if (wcsstr(cmd, L"/tray") && g_schEn) TrayAdd();   // 開機自動啟動：直接縮在系統匣
+    else ShowWindow(w, show);
+    MSG m;
+    while (GetMessageW(&m, 0, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
+    return 0;
+}
+

@@ -1,0 +1,7 @@
+*.exe
+*.manifest
+*.obj
+*.res
+*.xml
+shot*.ps1
+.claude/
