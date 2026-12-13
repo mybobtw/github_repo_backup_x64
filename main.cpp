@@ -363,29 +363,33 @@ static void Logout(wstring gh) {
     CheckAuth(gh);
 }
 
-// 只保留最新 keep 份「YYYYMMDD_name.7z」；比對檔名需完全吻合，不會動到其他檔案
+// 只保留最新 keep 份「YYYYMMDD_HHMMSS_name.7z」（含舊格式 YYYYMMDD_name.7z）；檔名需完全吻合，不會動到其他檔案
 static void Prune(const wstring& dir, const wstring& name, int keep) {
-    std::vector<wstring> files; std::error_code ec;
+    std::vector<std::pair<wstring, wstring>> files;   // (排序鍵, 檔名)
+    std::error_code ec;
+    auto digits = [](const wstring& f, size_t from, size_t n) { for (size_t i = from; i < from + n; i++) if (!iswdigit(f[i])) return false; return true; };
     for (auto& e : fs::directory_iterator(dir, ec)) {
         wstring f = e.path().filename().wstring();
-        if (f.size() != 9 + name.size() + 3 || f[8] != L'_' || f.substr(9) != name + L".7z") continue;
-        bool digits = true; for (int i = 0; i < 8; i++) digits = digits && iswdigit(f[i]);
-        if (digits) files.push_back(f);
+        if (f.size() < 9 + name.size() + 3 || f[8] != L'_' || !digits(f, 0, 8)) continue;
+        if (f.size() == 16 + name.size() + 3 && f[15] == L'_' && digits(f, 9, 6) && f.substr(16) == name + L".7z")
+            files.push_back({ f.substr(0, 8) + f.substr(9, 6), f });            // 新格式
+        else if (f.size() == 9 + name.size() + 3 && f.substr(9) == name + L".7z")
+            files.push_back({ f.substr(0, 8) + L"000000", f });                 // 舊格式（無時間）
     }
-    std::sort(files.begin(), files.end(), std::greater<wstring>());   // 日期新 → 舊
+    std::sort(files.begin(), files.end(), std::greater<>());   // 新 → 舊
     for (size_t i = keep; i < files.size(); i++)
-        if (fs::remove(fs::path(dir) / files[i], ec)) Log(L"  已刪除舊備份：" + files[i]);
+        if (fs::remove(fs::path(dir) / files[i].second, ec)) Log(L"  已刪除舊備份：" + files[i].second);
 }
 
 static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstring z) {
-    SYSTEMTIME t; GetLocalTime(&t);
-    wchar_t d[16]; swprintf_s(d, L"%04d%02d%02d", t.wYear, t.wMonth, t.wDay);
     std::error_code ec;
     fs::create_directories(outDir, ec);
     int ok = 0;
     for (auto& full : repos) {
         if (g_stop) { Log(L"已停止"); break; }
         wstring name = full.substr(full.find(L'/') + 1);
+        SYSTEMTIME t; GetLocalTime(&t);   // 檔名：YYYYMMDD_HHMMSS_專案名稱.7z
+        wchar_t d[32]; swprintf_s(d, L"%04d%02d%02d_%02d%02d%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
         wstring tmp = outDir + L"\\_tmp_" + name, arc = outDir + L"\\" + d + L"_" + name + L".7z";
         Log(L"▶ " + full + L"：複製中…");
         fs::remove_all(tmp, ec); fs::remove(arc, ec);
