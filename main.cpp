@@ -269,8 +269,8 @@ static bool CheckEnv(bool popup, bool silent = false) {
     };
     wstring git = fix(hGit, L"git", { L"C:\\Program Files\\Git\\cmd\\git.exe" }, L"winget install --id Git.Git");
     fix(hGh, L"gh（GitHub CLI）", { L"C:\\Program Files\\GitHub CLI\\gh.exe" }, L"winget install --id GitHub.cli");
-    fix(h7z, L"7z.exe（7-Zip）", { L"C:\\Program Files\\7-Zip\\7z.exe", L"C:\\Program Files (x86)\\7-Zip\\7z.exe", L"7za" },
-        L"winget install --id 7zip.7zip");
+    fix(h7z, L"7z.exe（7-Zip）", { L"C:\\Program Files\\7-Zip\\7z.exe", L"C:\\Program Files (x86)\\7-Zip\\7z.exe", L"7za", L"7zr" },
+        L"winget install --id 7zip.7zip（或改用獨立版 7za.exe / 7zr.exe）");
     if (!git.empty()) {   // 讓 gh 找得到 git
         wstring dir = fs::path(git).parent_path().wstring();
         wchar_t cur[32767]; GetEnvironmentVariableW(L"PATH", cur, 32767);
@@ -298,6 +298,23 @@ static bool CheckEnv(bool popup, bool silent = false) {
 }
 
 // ---------- 環境需求頁 ----------
+// 已驗證版本：實測過的版本。低於此版本只顯示警告，不阻擋使用
+static const std::vector<int> VER_GH{ 2, 106, 1 }, VER_GIT{ 2, 56, 1 }, VER_7Z{ 26, 6 };
+static std::vector<int> ParseVer(const wstring& s) {
+    std::vector<int> v; size_t i = 0;
+    while (i < s.size() && !(iswdigit(s[i]) && i + 1 < s.size() && (iswdigit(s[i + 1]) || s[i + 1] == L'.'))) i++;
+    while (i < s.size() && iswdigit(s[i])) {
+        v.push_back(_wtoi(s.c_str() + i));
+        while (i < s.size() && iswdigit(s[i])) i++;
+        if (i + 1 < s.size() && s[i] == L'.' && iswdigit(s[i + 1])) i++; else break;
+    }
+    return v;
+}
+static bool VerLess(std::vector<int> a, std::vector<int> b) {
+    size_t n = (std::max)(a.size(), b.size()); a.resize(n); b.resize(n);
+    return a < b;
+}
+static wstring VerStr(const std::vector<int>& v) { wstring r; for (size_t i = 0; i < v.size(); i++) r += (i ? L"." : L"") + std::to_wstring(v[i]); return r; }
 static void EnvScan(wstring gh, wstring git, wstring z, wstring out) {
     auto* rows = new std::vector<std::array<wstring, 4>>;
     auto ver = [](const wstring& exe, const wchar_t* arg) -> wstring {
@@ -308,17 +325,20 @@ static void EnvScan(wstring gh, wstring git, wstring z, wstring out) {
         wstring l = w.substr(a, b == wstring::npos ? wstring::npos : b - a);
         return l.size() > 60 ? l.substr(0, 60) : l;
     };
-    auto tool = [&](const wchar_t* item, const wchar_t* use, const wstring& spec, std::initializer_list<const wchar_t*> fb, const wchar_t* arg, const wchar_t* hint) {
+    auto tool = [&](const wchar_t* item, const wchar_t* use, const wstring& spec, std::initializer_list<const wchar_t*> fb, const wchar_t* arg, const wchar_t* hint, const std::vector<int>& minv) {
         wstring p = FindTool(spec, fb);
         if (p.empty()) rows->push_back({ item, use, L"✘ 未安裝", wstring(L"安裝：") + hint });
-        else rows->push_back({ item, use, L"✔ 已安裝", (arg ? ver(p, arg) + L"　" : L"") + p });
+        else {
+            wstring v = arg ? ver(p, arg) : L"";
+            bool old = !v.empty() && !ParseVer(v).empty() && VerLess(ParseVer(v), minv);
+            rows->push_back({ item, use, old ? L"⚠ 版本偏舊" : L"✔ 已安裝",
+                              (old ? L"低於已驗證版本 " + VerStr(minv) + L"　" : L"") + v + (v.empty() ? L"" : L"　") + p });
+        }
         return p;
     };
-    rows->push_back({ L"作業系統", L"執行本程式", L"✔ 需要", L"Windows 10 / 11（64 位元）" });
-    rows->push_back({ L"Visual C++ 執行階段", L"程式執行", L"✔ 不需要", L"已靜態連結，不用另外安裝" });
-    wstring ghp = tool(L"GitHub CLI（gh）", L"登入、列出與複製專案", gh, { L"C:\\Program Files\\GitHub CLI\\gh.exe" }, L"--version", L"winget install --id GitHub.cli");
-    tool(L"Git", L"gh 複製專案時使用", git, { L"C:\\Program Files\\Git\\cmd\\git.exe" }, L"--version", L"winget install --id Git.Git");
-    tool(L"7-Zip（7z.exe）", L"壓縮成 .7z", z, { L"C:\\Program Files\\7-Zip\\7z.exe", L"C:\\Program Files (x86)\\7-Zip\\7z.exe", L"7za" }, L"", L"winget install --id 7zip.7zip");
+    wstring ghp = tool(L"GitHub CLI（gh）", L"登入、列出與複製專案", gh, { L"C:\\Program Files\\GitHub CLI\\gh.exe" }, L"--version", L"winget install --id GitHub.cli", VER_GH);
+    tool(L"Git", L"gh 複製專案時使用", git, { L"C:\\Program Files\\Git\\cmd\\git.exe" }, L"--version", L"winget install --id Git.Git", VER_GIT);
+    tool(L"7-Zip（7z.exe）", L"壓縮成 .7z", z, { L"C:\\Program Files\\7-Zip\\7z.exe", L"C:\\Program Files (x86)\\7-Zip\\7z.exe", L"7za", L"7zr" }, L"", L"winget install --id 7zip.7zip（或獨立版 7za.exe / 7zr.exe）", VER_7Z);
     if (!ghp.empty()) CheckAuth(ghp);
     if (ghp.empty()) rows->push_back({ L"GitHub 登入", L"存取你的專案", L"✘ 未登入", L"請先安裝 gh" });
     else if (g_authOk) {
