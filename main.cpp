@@ -12,6 +12,7 @@
 #include <vector>
 #include <algorithm>
 #include <functional>
+#include <array>
 #include <atomic>
 #include <ctime>
 #include <thread>
@@ -25,7 +26,7 @@ enum {
     IDC_TAB = 100, IDC_LIST, IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP,
     IDC_OUT, IDC_GIT, IDC_GH, IDC_7Z, IDC_BROWSE, IDC_SAVE, IDC_LOG,
     IDC_LBL1, IDC_LBL2, IDC_LBL3, IDC_LBL4, IDC_LOGO, IDC_LOGIN, IDC_AUTH, IDC_CHECK, IDC_LBL5, IDC_DAYS,
-    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP
+    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH
 };
 std::atomic<bool> g_authOk{ false }, g_logging{ false };
 std::atomic<long long> g_authTime{ 0 };            // 授權時間（Unix 秒），存於 XML
@@ -37,18 +38,18 @@ bool g_tray = false, g_quit = false;   // 系統匣狀態；g_quit：使用者�
 std::atomic<int> g_keep{ 7 };                     // 每個專案保留幾份備份，存於 XML
 std::atomic<int> g_authDays{ 7 };                 // 授權有效天數，存於 XML
 static long long Ttl() { return g_authDays * 86400LL; }
-const UINT WM_AUTH = WM_APP + 4, WM_ENV = WM_APP + 5, WM_CODE = WM_APP + 6, WM_SAVE = WM_APP + 7, WM_TRAY = WM_APP + 8, WM_LOG = WM_APP + 1, WM_DONE = WM_APP + 2, WM_REPOS = WM_APP + 3;
+const UINT WM_AUTH = WM_APP + 4, WM_ENV = WM_APP + 5, WM_CODE = WM_APP + 6, WM_SAVE = WM_APP + 7, WM_TRAY = WM_APP + 8, WM_ENVROWS = WM_APP + 9, WM_LOG = WM_APP + 1, WM_DONE = WM_APP + 2, WM_REPOS = WM_APP + 3;
 
 // 每個分頁、按鈕的顏色
-const COLORREF C_TAB[4] = { RGB(33, 110, 200), RGB(40, 150, 80), RGB(215, 120, 20), RGB(150, 70, 160) };
+const COLORREF C_TAB[5] = { RGB(33, 110, 200), RGB(40, 150, 80), RGB(215, 120, 20), RGB(150, 70, 160), RGB(0, 140, 150) };
 struct BtnColor { int id; COLORREF c; };
 const BtnColor C_BTN[] = {
     { IDC_REFRESH, RGB(33, 110, 200) }, { IDC_ALL, RGB(0, 150, 160) }, { IDC_NONE, RGB(110, 120, 130) },
-    { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
+    { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
     { IDC_BROWSE, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) },
 };
 
-HWND hMain, hTab, hList, hLog, hOut, hGit, hGh, h7z, hDays, hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext, hAuto, hKeep;
+HWND hMain, hTab, hList, hLog, hOut, hGit, hGh, h7z, hDays, hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext, hAuto, hKeep, hEnv;
 HFONT hFont, hBold;
 std::vector<wstring> g_checked;           // 上次勾選的專案（來自 XML）
 std::atomic<bool> g_run{ false }, g_stop{ false };
@@ -296,6 +297,53 @@ static bool CheckEnv(bool popup, bool silent = false) {
     return false;
 }
 
+// ---------- 環境需求頁 ----------
+static void EnvScan(wstring gh, wstring git, wstring z, wstring out) {
+    auto* rows = new std::vector<std::array<wstring, 4>>;
+    auto ver = [](const wstring& exe, const wchar_t* arg) -> wstring {
+        std::string o; Run(Q(exe) + L" " + arg, &o);
+        wstring w = FromU8(o);
+        size_t a = w.find_first_not_of(L"\r\n "); if (a == wstring::npos) return L"";
+        size_t b = w.find_first_of(L"\r\n", a);
+        wstring l = w.substr(a, b == wstring::npos ? wstring::npos : b - a);
+        return l.size() > 60 ? l.substr(0, 60) : l;
+    };
+    auto tool = [&](const wchar_t* item, const wchar_t* use, const wstring& spec, std::initializer_list<const wchar_t*> fb, const wchar_t* arg, const wchar_t* hint) {
+        wstring p = FindTool(spec, fb);
+        if (p.empty()) rows->push_back({ item, use, L"✘ 未安裝", wstring(L"安裝：") + hint });
+        else rows->push_back({ item, use, L"✔ 已安裝", (arg ? ver(p, arg) + L"　" : L"") + p });
+        return p;
+    };
+    rows->push_back({ L"作業系統", L"執行本程式", L"✔ 需要", L"Windows 10 / 11（64 位元）" });
+    rows->push_back({ L"Visual C++ 執行階段", L"程式執行", L"✔ 不需要", L"已靜態連結，不用另外安裝" });
+    wstring ghp = tool(L"GitHub CLI（gh）", L"登入、列出與複製專案", gh, { L"C:\\Program Files\\GitHub CLI\\gh.exe" }, L"--version", L"winget install --id GitHub.cli");
+    tool(L"Git", L"gh 複製專案時使用", git, { L"C:\\Program Files\\Git\\cmd\\git.exe" }, L"--version", L"winget install --id Git.Git");
+    tool(L"7-Zip（7z.exe）", L"壓縮成 .7z", z, { L"C:\\Program Files\\7-Zip\\7z.exe", L"C:\\Program Files (x86)\\7-Zip\\7z.exe", L"7za" }, L"", L"winget install --id 7zip.7zip");
+    if (!ghp.empty()) CheckAuth(ghp);
+    if (ghp.empty()) rows->push_back({ L"GitHub 登入", L"存取你的專案", L"✘ 未登入", L"請先安裝 gh" });
+    else if (g_authOk) {
+        long long left = g_authTime ? (Ttl() - ((long long)time(0) - g_authTime)) / 86400 : -1;
+        rows->push_back({ L"GitHub 登入", L"存取你的專案", L"✔ 已登入", left >= 0 ? L"授權剩餘約 " + std::to_wstring(left) + L" 天" : L"" });
+    } else rows->push_back({ L"GitHub 登入", L"存取你的專案", L"✘ 未登入", L"請按右上角「登入 GitHub」" });
+    std::error_code ec;
+    if (out.empty()) rows->push_back({ L"備份資料夾", L"存放 .7z 備份檔", L"✘ 未設定", L"請到「設定」頁指定" });
+    else if (!fs::exists(out, ec)) rows->push_back({ L"備份資料夾", L"存放 .7z 備份檔", L"✔ 將自動建立", out });
+    else {
+        wstring probe = out + L"\\.write_test";
+        HANDLE hf = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, 0);
+        if (hf == INVALID_HANDLE_VALUE) rows->push_back({ L"備份資料夾", L"存放 .7z 備份檔", L"✘ 無法寫入", out });
+        else { CloseHandle(hf); rows->push_back({ L"備份資料夾", L"存放 .7z 備份檔", L"✔ 可寫入", out }); }
+    }
+    ULARGE_INTEGER fr{};
+    wstring root = out.empty() ? L"C:\\" : fs::path(out).root_path().wstring();
+    if (GetDiskFreeSpaceExW(root.c_str(), &fr, 0, 0)) {
+        wchar_t b[64]; swprintf_s(b, L"%.1f GB 可用（%s）", fr.QuadPart / 1073741824.0, root.c_str());
+        rows->push_back({ L"磁碟空間", L"建議至少 1 GB", fr.QuadPart >= (1ULL << 30) ? L"✔ 足夠" : L"✘ 不足", b });
+    }
+    PostMessageW(hMain, WM_ENVROWS, 0, (LPARAM)rows);
+}
+static void StartEnvScan() { std::thread(EnvScan, GetText(hGh), GetText(hGit), GetText(h7z), GetText(hOut)).detach(); }
+
 static void ListRepos(wstring gh) {
     std::string out;
     int rc = Run(Q(gh) + L" repo list --limit 1000 --json nameWithOwner,visibility --jq \".[]|[.nameWithOwner,.visibility]|@tsv\"", &out);
@@ -384,7 +432,10 @@ static void Prune(const wstring& dir, const wstring& name, int keep) {
 static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstring z) {
     std::error_code ec;
     fs::create_directories(outDir, ec);
-    int ok = 0;
+    int ok = 0, fail = 0;
+    auto tally = [&] {   // 每個專案處理完，顯示目前累計
+        Log(L"進度：成功 " + std::to_wstring(ok) + L" / " + std::to_wstring(repos.size()) + (fail ? L"，失敗 " + std::to_wstring(fail) : L""));
+    };
     for (auto& full : repos) {
         if (g_stop) { Log(L"已停止"); break; }
         wstring name = full.substr(full.find(L'/') + 1);
@@ -395,16 +446,17 @@ static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstri
         fs::remove_all(tmp, ec); fs::remove(arc, ec);
         std::string o;
         int rc = Run(Q(gh) + L" repo clone " + Q(full) + L" " + Q(tmp + L"\\" + name), &o);
-        if (rc) { Log(L"✘ 複製失敗：" + FromU8(o)); fs::remove_all(tmp, ec); continue; }
+        if (rc) { Log(L"✘ 複製失敗：" + FromU8(o)); fs::remove_all(tmp, ec); fail++; tally(); continue; }
         Log(L"  壓縮中…");
         o.clear();
         rc = Run(Q(z) + L" a -t7z -mx=5 " + Q(arc) + L" " + Q(tmp + L"\\" + name), &o);
         fs::remove_all(tmp, ec);
-        if (rc) { Log(L"✘ 壓縮失敗：" + FromU8(o)); continue; }
+        if (rc) { Log(L"✘ 壓縮失敗：" + FromU8(o)); fail++; tally(); continue; }
         Log(L"✔ 完成：" + arc); ok++;
         Prune(outDir, name, g_keep);
+        tally();
     }
-    Log(L"結束：成功 " + std::to_wstring(ok) + L" / " + std::to_wstring(repos.size()));
+    Log(L"結束：成功 " + std::to_wstring(ok) + L" / " + std::to_wstring(repos.size()) + (fail ? L"，失敗 " + std::to_wstring(fail) : L""));
     PostMessageW(hMain, WM_DONE, 0, 0);
 }
 
@@ -412,9 +464,10 @@ static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstri
 static HWND Mk(const wchar_t* cls, const wchar_t* txt, DWORD st, int id, DWORD ex = 0) {
     return CreateWindowExW(ex, cls, txt, WS_CHILD | st, 0, 0, 0, 0, hMain, (HMENU)(INT_PTR)id, 0, 0);
 }
-static std::vector<HWND> g_pg[4];
+static std::vector<HWND> g_pg[5];
 static void ShowPage(int p) {
-    for (int i = 0; i < 4; i++) for (HWND h : g_pg[i]) ShowWindow(h, i == p ? SW_SHOW : SW_HIDE);
+    for (int i = 0; i < 5; i++) for (HWND h : g_pg[i]) ShowWindow(h, i == p ? SW_SHOW : SW_HIDE);
+    if (p == 4) StartEnvScan();
     if (p == 2) {   // 記錄頁：隱藏期間寫入的文字，顯示時強制重繪並捲到底
         SendMessageW(hLog, EM_SCROLLCARET, 0, 0);
         RedrawWindow(hLog, 0, 0, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW);
@@ -425,7 +478,7 @@ static void Layout() {
     int W = rc.right, H = rc.bottom;
     MoveWindow(hTab, 8, 8, W - 16, H - 16, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_LOGIN), W - 20 - 24 - 8 - 100, 8, 100, 32, TRUE);   // 登入/登出：各頁籤都可見
-    MoveWindow(GetDlgItem(hMain, IDC_AUTH), 380, 14, W - 380 - 60 - 116, 20, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_AUTH), 420, 14, W - 420 - 60 - 116, 20, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_LOGO), W - 20 - 24, 12, 24, 24, TRUE);
     int x = 20, y = 52, w = W - 40;
     MoveWindow(hList, x, y, w, H - y - 70, TRUE);
@@ -445,6 +498,10 @@ static void Layout() {
     MoveWindow(GetDlgItem(hMain, IDC_SAVE), x, 60 + 7 * 44 + 10, 120, 32, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_CHECK), x + 130, 60 + 7 * 44 + 10, 120, 32, TRUE);
     MoveWindow(hLog, x, y, w, H - y - 20, TRUE);
+    // 環境需求頁
+    MoveWindow(hEnv, x, y, w, H - y - 70, TRUE);
+    ListView_SetColumnWidth(hEnv, 3, max(100, w - 150 - 170 - 110 - 24));
+    MoveWindow(GetDlgItem(hMain, IDC_ENV_REFRESH), x, H - 56, 110, 32, TRUE);
     // 排程頁
     MoveWindow(hSchEn, x, 60, w, 24, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_SCH_L1), x, 108, 100, 22, TRUE);  MoveWindow(hSchFreq, x + 110, 104, 140, 200, TRUE);
@@ -611,9 +668,9 @@ static void Create() {
     hTab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | TCS_BUTTONS | TCS_FIXEDWIDTH | TCS_FOCUSNEVER | WS_CLIPSIBLINGS,
                            0, 0, 0, 0, hMain, (HMENU)IDC_TAB, 0, 0);
     SetWindowSubclass(hTab, TabProc, 1, 0);
-    const wchar_t* names[] = { L"專案備份", L"設定", L"執行記錄", L"排程" };
-    for (int i = 0; i < 4; i++) { TCITEMW ti{ TCIF_TEXT }; ti.pszText = (LPWSTR)names[i]; TabCtrl_InsertItem(hTab, i, &ti); }
-    TabCtrl_SetItemSize(hTab, 90, 32);   // 與按鈕同高（32）
+    const wchar_t* names[] = { L"專案備份", L"設定", L"執行記錄", L"排程", L"環境需求" };
+    for (int i = 0; i < 5; i++) { TCITEMW ti{ TCIF_TEXT }; ti.pszText = (LPWSTR)names[i]; TabCtrl_InsertItem(hTab, i, &ti); }
+    TabCtrl_SetItemSize(hTab, 80, 32);   // 與按鈕同高（32）
     Mk(L"STATIC", L"● 檢查登入狀態…", SS_RIGHT | WS_VISIBLE, IDC_AUTH);
     Mk(L"BUTTON", L"登入 GitHub", BS_OWNERDRAW | WS_TABSTOP | WS_VISIBLE, IDC_LOGIN);   // 不屬於任何分頁
     HWND logo = Mk(L"STATIC", L"", SS_ICON | WS_VISIBLE, IDC_LOGO);
@@ -648,6 +705,11 @@ static void Create() {
     SendMessageW(hLog, EM_SETBKGNDCOLOR, 0, RGB(255, 255, 255));
     { CHARFORMAT2W cf{}; cf.cbSize = sizeof cf; cf.dwMask = CFM_COLOR; cf.crTextColor = RGB(0, 0, 0); SendMessageW(hLog, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf); }
     g_pg[2] = { hLog };
+    hEnv = Mk(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, IDC_ENV_LIST);
+    ListView_SetExtendedListViewStyle(hEnv, LVS_EX_FULLROWSELECT);
+    { const wchar_t* hd[] = { L"項目", L"用途", L"狀態", L"版本／位置／說明" }; int wd[] = { 150, 170, 110, 400 };
+      for (int i = 0; i < 4; i++) { LVCOLUMNW c{ LVCF_WIDTH | LVCF_TEXT, 0, wd[i], (LPWSTR)hd[i] }; ListView_InsertColumn(hEnv, i, &c); } }
+    g_pg[4] = { hEnv, Mk(L"BUTTON", L"重新檢查", BS_OWNERDRAW | WS_TABSTOP, IDC_ENV_REFRESH) };
     hSchEn = Mk(L"BUTTON", L"啟用排程備份（備份「專案備份」頁勾選的專案）", BS_AUTOCHECKBOX | WS_TABSTOP, IDC_SCH_EN);
     hSchFreq = Mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, IDC_SCH_FREQ);
     hSchDay = Mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, IDC_SCH_DAY);
@@ -672,7 +734,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_CREATE: hMain = h; Create(); return 0;
     case WM_SIZE: if (hTab) Layout(); return 0;
-    case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = { 820, 420 }; return 0;
+    case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = { 840, 420 }; return 0;
     case WM_DRAWITEM: DrawItem((DRAWITEMSTRUCT*)l); return TRUE;
     case WM_NOTIFY:
         if (((NMHDR*)l)->idFrom == IDC_LOG && ((NMHDR*)l)->code == EN_LINK) {   // 點擊記錄中的網址
@@ -704,6 +766,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             for (int i = 0, n = ListView_GetItemCount(hList); i < n; i++) ListView_SetCheckState(hList, i, LOWORD(w) == IDC_ALL);
             break;
         case IDC_START: case IDC_SCH_NOW: StartBackup(false); break;
+        case IDC_ENV_REFRESH: StartEnvScan(); break;
         case IDC_SCH_EN: SchChanged(); break;
         case IDC_AUTOSTART: SaveSettings(); break;
         case IDC_SCH_FREQ: case IDC_SCH_DAY: if (HIWORD(w) == CBN_SELCHANGE) SchChanged(); break;
@@ -766,6 +829,16 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         delete c; return 0; }
     case WM_SAVE: SaveSettings(); return 0;
     case WM_ENV: CheckEnv(false); std::thread([gh = GetText(hGh)] { CheckAuth(gh); ListRepos(gh); }).detach(); return 0;
+    case WM_ENVROWS: {
+        auto* v = (std::vector<std::array<wstring, 4>>*)l;
+        ListView_DeleteAllItems(hEnv);
+        int i = 0;
+        for (auto& row : *v) {
+            LVITEMW it{ LVIF_TEXT, i }; it.pszText = (LPWSTR)row[0].c_str(); ListView_InsertItem(hEnv, &it);
+            for (int c = 1; c < 4; c++) ListView_SetItemText(hEnv, i, c, (LPWSTR)row[c].c_str());
+            i++;
+        }
+        delete v; return 0; }
     case WM_DONE: SetBusy(false); if (!IsWindowVisible(h)) TrayBalloon(L"備份已結束，詳見「執行記錄」。"); return 0;
     case WM_TRAY:
         if (LOWORD(l) == WM_LBUTTONDBLCLK) Restore();
@@ -803,7 +876,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int show) {
     WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"github_Backup";
     wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1)); wc.hCursor = LoadCursor(0, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     RegisterClassW(&wc);
-    HWND w = CreateWindowW(L"github_Backup", L"GitHub 專案備份工具", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 820, 580, 0, 0, hi, 0);
+    HWND w = CreateWindowW(L"github_Backup", L"GitHub 專案備份工具", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 840, 580, 0, 0, hi, 0);
     if (wcsstr(cmd, L"/tray") && g_schEn) TrayAdd();   // 開機自動啟動：直接縮在系統匣
     else ShowWindow(w, show);
     MSG m;
