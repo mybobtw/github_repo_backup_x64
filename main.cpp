@@ -10,6 +10,8 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <algorithm>
+#include <functional>
 #include <atomic>
 #include <ctime>
 #include <thread>
@@ -23,7 +25,7 @@ enum {
     IDC_TAB = 100, IDC_LIST, IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP,
     IDC_OUT, IDC_GIT, IDC_GH, IDC_7Z, IDC_BROWSE, IDC_SAVE, IDC_LOG,
     IDC_LBL1, IDC_LBL2, IDC_LBL3, IDC_LBL4, IDC_LOGO, IDC_LOGIN, IDC_AUTH, IDC_CHECK, IDC_LBL5, IDC_DAYS,
-    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART
+    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP
 };
 std::atomic<bool> g_authOk{ false }, g_logging{ false };
 std::atomic<long long> g_authTime{ 0 };            // 授權時間（Unix 秒），存於 XML
@@ -32,6 +34,7 @@ std::atomic<int> g_schFreq{ 0 }, g_schDay{ 0 }, g_schHour{ 2 }, g_schMin{ 0 }, g
 int g_lastTry = 0;
 std::atomic<bool> g_autoStart{ false };
 bool g_tray = false, g_quit = false;   // 系統匣狀態；g_quit：使用者從選單要求結束
+std::atomic<int> g_keep{ 7 };                     // 每個專案保留幾份備份，存於 XML
 std::atomic<int> g_authDays{ 7 };                 // 授權有效天數，存於 XML
 static long long Ttl() { return g_authDays * 86400LL; }
 const UINT WM_AUTH = WM_APP + 4, WM_ENV = WM_APP + 5, WM_CODE = WM_APP + 6, WM_SAVE = WM_APP + 7, WM_TRAY = WM_APP + 8, WM_LOG = WM_APP + 1, WM_DONE = WM_APP + 2, WM_REPOS = WM_APP + 3;
@@ -45,7 +48,7 @@ const BtnColor C_BTN[] = {
     { IDC_BROWSE, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) },
 };
 
-HWND hMain, hTab, hList, hLog, hOut, hGit, hGh, h7z, hDays, hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext, hAuto;
+HWND hMain, hTab, hList, hLog, hOut, hGit, hGh, h7z, hDays, hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext, hAuto, hKeep;
 HFONT hFont, hBold;
 std::vector<wstring> g_checked;           // 上次勾選的專案（來自 XML）
 std::atomic<bool> g_run{ false }, g_stop{ false };
@@ -133,6 +136,11 @@ static void SaveSettings() {
         g_schDay = (int)SendMessageW(hSchDay, CB_GETCURSEL, 0, 0);
         SYSTEMTIME st; if (DateTime_GetSystemtime(hSchTime, &st) == GDT_VALID) { g_schHour = st.wHour; g_schMin = st.wMinute; }
     }
+    if (hKeep) {
+        int k = _wtoi(GetText(hKeep).c_str());
+        g_keep = k < 1 ? 1 : k > 999 ? 999 : k;
+        SetWindowTextW(hKeep, std::to_wstring(g_keep.load()).c_str());
+    }
     std::wostringstream o;
     o << L"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<settings>\n"
       << L"  <outputDir>" << Esc(GetText(hOut)) << L"</outputDir>\n"
@@ -140,6 +148,7 @@ static void SaveSettings() {
       << L"  <ghPath>" << Esc(GetText(hGh)) << L"</ghPath>\n"
       << L"  <sevenZipPath>" << Esc(GetText(h7z)) << L"</sevenZipPath>\n"
       << L"  <authDays>" << g_authDays.load() << L"</authDays>\n"
+      << L"  <keepCount>" << g_keep.load() << L"</keepCount>\n"
       << L"  <autoStart>" << (g_autoStart ? 1 : 0) << L"</autoStart>\n"
       << L"  <schedEnabled>" << (g_schEn ? 1 : 0) << L"</schedEnabled>\n"
       << L"  <schedFreq>" << g_schFreq.load() << L"</schedFreq>\n"
@@ -160,6 +169,7 @@ static void LoadSettings() {
         wstring x = FromU8(ss.str());
         auto g = [&](const wchar_t* t, wstring& d) { wstring v = Tag(x, t); if (!v.empty()) d = v; };
         g(L"outputDir", out); g(L"gitPath", git); g(L"ghPath", gh); g(L"sevenZipPath", z);
+        { wstring k = Tag(x, L"keepCount"); int n = _wtoi(k.c_str()); g_keep = n < 1 ? 7 : n > 999 ? 999 : n; }
         { wstring d = Tag(x, L"authDays"); int n = _wtoi(d.c_str()); g_authDays = n < 1 ? 7 : n > 365 ? 365 : n; }
         {
             auto num = [&](const wchar_t* t, int d, int lo, int hi) { wstring v = Tag(x, t); if (v.empty()) return d; int n = _wtoi(v.c_str()); return n < lo || n > hi ? d : n; };
@@ -183,6 +193,7 @@ static void LoadSettings() {
     EnableWindow(hSchDay, g_schFreq == 1);
     SetWindowTextW(hOut, out.c_str()); SetWindowTextW(hGit, git.c_str());
     SetWindowTextW(hDays, std::to_wstring(g_authDays.load()).c_str());
+    SetWindowTextW(hKeep, std::to_wstring(g_keep.load()).c_str());
     SetWindowTextW(hGh, gh.c_str());   SetWindowTextW(h7z, z.c_str());
 }
 
@@ -352,6 +363,20 @@ static void Logout(wstring gh) {
     CheckAuth(gh);
 }
 
+// 只保留最新 keep 份「YYYYMMDD_name.7z」；比對檔名需完全吻合，不會動到其他檔案
+static void Prune(const wstring& dir, const wstring& name, int keep) {
+    std::vector<wstring> files; std::error_code ec;
+    for (auto& e : fs::directory_iterator(dir, ec)) {
+        wstring f = e.path().filename().wstring();
+        if (f.size() != 9 + name.size() + 3 || f[8] != L'_' || f.substr(9) != name + L".7z") continue;
+        bool digits = true; for (int i = 0; i < 8; i++) digits = digits && iswdigit(f[i]);
+        if (digits) files.push_back(f);
+    }
+    std::sort(files.begin(), files.end(), std::greater<wstring>());   // 日期新 → 舊
+    for (size_t i = keep; i < files.size(); i++)
+        if (fs::remove(fs::path(dir) / files[i], ec)) Log(L"  已刪除舊備份：" + files[i]);
+}
+
 static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstring z) {
     SYSTEMTIME t; GetLocalTime(&t);
     wchar_t d[16]; swprintf_s(d, L"%04d%02d%02d", t.wYear, t.wMonth, t.wDay);
@@ -373,6 +398,7 @@ static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstri
         fs::remove_all(tmp, ec);
         if (rc) { Log(L"✘ 壓縮失敗：" + FromU8(o)); continue; }
         Log(L"✔ 完成：" + arc); ok++;
+        Prune(outDir, name, g_keep);
     }
     Log(L"結束：成功 " + std::to_wstring(ok) + L" / " + std::to_wstring(repos.size()));
     PostMessageW(hMain, WM_DONE, 0, 0);
@@ -404,16 +430,16 @@ static void Layout() {
     int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP };
     for (int i = 0; i < 5; i++) MoveWindow(GetDlgItem(hMain, ids[i]), x + i * (bw + 8), by, bw, 32, TRUE);
     // 設定頁
-    struct { int lbl, ed; } rows[] = { { IDC_LBL1, IDC_OUT }, { IDC_LBL2, IDC_GIT }, { IDC_LBL3, IDC_GH }, { IDC_LBL4, IDC_7Z }, { IDC_LBL5, IDC_DAYS } };
-    for (int i = 0; i < 5; i++) {
+    struct { int lbl, ed; } rows[] = { { IDC_LBL1, IDC_OUT }, { IDC_LBL2, IDC_GIT }, { IDC_LBL3, IDC_GH }, { IDC_LBL4, IDC_7Z }, { IDC_LBL5, IDC_DAYS }, { IDC_LBL6, IDC_KEEP } };
+    for (int i = 0; i < 6; i++) {
         int ry = 60 + i * 44;
         MoveWindow(GetDlgItem(hMain, rows[i].lbl), x, ry + 4, 135, 22, TRUE);
-        MoveWindow(GetDlgItem(hMain, rows[i].ed), x + 140, ry, i == 4 ? 80 : w - 140 - (i == 0 ? 110 : 0), 26, TRUE);
+        MoveWindow(GetDlgItem(hMain, rows[i].ed), x + 140, ry, i >= 4 ? 80 : w - 140 - (i == 0 ? 110 : 0), 26, TRUE);
     }
-    MoveWindow(hAuto, x, 60 + 5 * 44 + 2, w, 24, TRUE);
+    MoveWindow(hAuto, x, 60 + 6 * 44 + 2, w, 24, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_BROWSE), W - 20 - 100, 60, 100, 26, TRUE);
-    MoveWindow(GetDlgItem(hMain, IDC_SAVE), x, 60 + 6 * 44 + 10, 120, 32, TRUE);
-    MoveWindow(GetDlgItem(hMain, IDC_CHECK), x + 130, 60 + 6 * 44 + 10, 120, 32, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_SAVE), x, 60 + 7 * 44 + 10, 120, 32, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_CHECK), x + 130, 60 + 7 * 44 + 10, 120, 32, TRUE);
     MoveWindow(hLog, x, y, w, H - y - 20, TRUE);
     // 排程頁
     MoveWindow(hSchEn, x, 60, w, 24, TRUE);
@@ -596,7 +622,7 @@ static void Create() {
     const struct { int id; const wchar_t* t; } bt[] = { { IDC_REFRESH, L"重新整理" }, { IDC_ALL, L"全選" }, { IDC_NONE, L"全不選" },
                                                           { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" } };
     for (auto& b : bt) g_pg[0].push_back(Mk(L"BUTTON", b.t, BS_OWNERDRAW | WS_TABSTOP, b.id));
-    const struct { int id; const wchar_t* t; } lb[] = { { IDC_LBL1, L"備份資料夾" }, { IDC_LBL2, L"git 路徑" }, { IDC_LBL3, L"gh 路徑" }, { IDC_LBL4, L"7z 路徑" }, { IDC_LBL5, L"授權有效天數" } };
+    const struct { int id; const wchar_t* t; } lb[] = { { IDC_LBL1, L"備份資料夾" }, { IDC_LBL2, L"git 路徑" }, { IDC_LBL3, L"gh 路徑" }, { IDC_LBL4, L"7z 路徑" }, { IDC_LBL5, L"授權有效天數" }, { IDC_LBL6, L"保留備份份數" } };
     for (auto& l : lb) g_pg[1].push_back(Mk(L"STATIC", l.t, 0, l.id));
     hOut = Mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_OUT, WS_EX_CLIENTEDGE);
     hGit = Mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_GIT, WS_EX_CLIENTEDGE);
@@ -605,7 +631,9 @@ static void Create() {
     hDays = Mk(L"EDIT", L"", ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_DAYS, WS_EX_CLIENTEDGE);
     SendMessageW(hDays, EM_SETLIMITTEXT, 3, 0);
     hAuto = Mk(L"BUTTON", L"開機時自動啟動（縮在系統匣待命，需啟用排程）", BS_AUTOCHECKBOX | WS_TABSTOP, IDC_AUTOSTART);
-    for (HWND h : { hOut, hGit, hGh, h7z, hDays, hAuto }) g_pg[1].push_back(h);
+    hKeep = Mk(L"EDIT", L"", ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_KEEP, WS_EX_CLIENTEDGE);
+    SendMessageW(hKeep, EM_SETLIMITTEXT, 3, 0);
+    for (HWND h : { hOut, hGit, hGh, h7z, hDays, hKeep, hAuto }) g_pg[1].push_back(h);
     g_pg[1].push_back(Mk(L"BUTTON", L"瀏覽…", BS_OWNERDRAW | WS_TABSTOP, IDC_BROWSE));
     g_pg[1].push_back(Mk(L"BUTTON", L"檢查環境", BS_OWNERDRAW | WS_TABSTOP, IDC_CHECK));
     g_pg[1].push_back(Mk(L"BUTTON", L"儲存設定", BS_OWNERDRAW | WS_TABSTOP, IDC_SAVE));
