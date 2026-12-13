@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commctrl.h>
+#include <richedit.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <filesystem>
@@ -597,7 +598,12 @@ static void Create() {
     g_pg[1].push_back(Mk(L"BUTTON", L"瀏覽…", BS_OWNERDRAW | WS_TABSTOP, IDC_BROWSE));
     g_pg[1].push_back(Mk(L"BUTTON", L"檢查環境", BS_OWNERDRAW | WS_TABSTOP, IDC_CHECK));
     g_pg[1].push_back(Mk(L"BUTTON", L"儲存設定", BS_OWNERDRAW | WS_TABSTOP, IDC_SAVE));
-    hLog = Mk(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, IDC_LOG, WS_EX_CLIENTEDGE);
+    LoadLibraryW(L"Msftedit.dll");
+    hLog = Mk(L"RICHEDIT50W", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, IDC_LOG, WS_EX_CLIENTEDGE);
+    SendMessageW(hLog, EM_AUTOURLDETECT, AURL_ENABLEURL, 0);      // 網址自動變連結
+    SendMessageW(hLog, EM_SETEVENTMASK, 0, ENM_LINK);
+    SendMessageW(hLog, EM_SETBKGNDCOLOR, 0, RGB(255, 255, 255));
+    { CHARFORMAT2W cf{}; cf.cbSize = sizeof cf; cf.dwMask = CFM_COLOR; cf.crTextColor = RGB(0, 0, 0); SendMessageW(hLog, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf); }
     g_pg[2] = { hLog };
     hSchEn = Mk(L"BUTTON", L"啟用排程備份（備份「專案備份」頁勾選的專案）", BS_AUTOCHECKBOX | WS_TABSTOP, IDC_SCH_EN);
     hSchFreq = Mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, IDC_SCH_FREQ);
@@ -626,6 +632,15 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = { 820, 420 }; return 0;
     case WM_DRAWITEM: DrawItem((DRAWITEMSTRUCT*)l); return TRUE;
     case WM_NOTIFY:
+        if (((NMHDR*)l)->idFrom == IDC_LOG && ((NMHDR*)l)->code == EN_LINK) {   // 點擊記錄中的網址
+            auto* e = (ENLINK*)l;
+            if (e->msg == WM_LBUTTONUP) {
+                wchar_t u[512] = {}; TEXTRANGEW tr{ e->chrg, u };
+                if (e->chrg.cpMax - e->chrg.cpMin < 500) SendMessageW(hLog, EM_GETTEXTRANGE, 0, (LPARAM)&tr);
+                if (wcsncmp(u, L"https://", 8) == 0) ShellExecuteW(0, L"open", u, 0, 0, SW_SHOWNORMAL);
+            }
+            return 0;
+        }
         if (((NMHDR*)l)->idFrom == IDC_TAB && ((NMHDR*)l)->code == TCN_SELCHANGE) ShowPage(TabCtrl_GetCurSel(hTab));
         else if (((NMHDR*)l)->idFrom == IDC_SCH_TIME && ((NMHDR*)l)->code == DTN_DATETIMECHANGE) SchChanged();
         return 0;
@@ -662,7 +677,10 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         auto* s = (wstring*)l;
         int n = GetWindowTextLengthW(hLog);
         SendMessageW(hLog, EM_SETSEL, n, n);
+        SendMessageW(hLog, EM_SETREADONLY, FALSE, 0);   // RichEdit 唯讀時 EM_REPLACESEL 無效
         SendMessageW(hLog, EM_REPLACESEL, FALSE, (LPARAM)(*s + L"\r\n").c_str());
+        SendMessageW(hLog, EM_SETREADONLY, TRUE, 0);
+        SendMessageW(hLog, EM_SCROLLCARET, 0, 0);
         delete s; return 0; }
     case WM_REPOS: {
         auto* v = (std::vector<wstring>*)l;
@@ -695,7 +713,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             SetClipboardData(CF_UNICODETEXT, g); CloseClipboard();
         }
         g_authOk = false;
-        SetWindowTextW(GetDlgItem(h, IDC_AUTH), (L"● 請在瀏覽器輸入代碼：" + *c + L"（已複製）").c_str());
+        SetWindowTextW(GetDlgItem(h, IDC_AUTH), (L"● 輸入代碼：" + *c + L"（已複製）").c_str());
         TabCtrl_SetCurSel(hTab, 2); ShowPage(2);
         delete c; return 0; }
     case WM_SAVE: SaveSettings(); return 0;
