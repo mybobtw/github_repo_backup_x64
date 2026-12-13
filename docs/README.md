@@ -1,4 +1,4 @@
-# Github_Backup
+# github_Backup
 
 備份自己 GitHub 專案的 Windows 小程式。可勾選要備份的專案，每個專案壓縮成 `.7z`。
 
@@ -26,7 +26,7 @@
 
 ## 使用
 
-1. 執行 `Github_Backup.exe`。
+1. 執行 `github_Backup.exe`。
 2. 按右上角「登入 GitHub」，在瀏覽器輸入程式顯示並複製好的代碼完成授權。
 3. 在「專案備份」頁勾選專案，按「開始備份」。進度在「執行記錄」頁。
 4. 「設定」頁可改備份資料夾（預設 `D:\GitHubBackup`）、各工具路徑、授權有效天數、開機自動啟動。
@@ -34,7 +34,7 @@
 
 ## 設定檔
 
-設定存在 exe 旁、與程式同主檔名的 `Github_Backup.xml`。
+設定存在 exe 旁、與程式同主檔名的 `github_Backup.xml`。
 
 | 欄位 | 說明 |
 | --- | --- |
@@ -57,7 +57,7 @@
 powershell -File build.ps1
 ```
 
-`build.ps1` 內的 Visual Studio 路徑是寫死的（`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`），安裝位置不同請自行修改。輸出 `Github_Backup.exe`，使用靜態 C 執行階段，不需另裝 VC++ 可轉散發套件。
+`build.ps1` 內的 Visual Studio 路徑是寫死的（`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`），安裝位置不同請自行修改。輸出 `github_Backup.exe`，使用靜態 C 執行階段，不需另裝 VC++ 可轉散發套件。
 
 ## 注意
 
