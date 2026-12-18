@@ -60,7 +60,13 @@
 - 欄位標題改為「公開狀態（點擊變更）」，欄寬 110 → 190。
 - 此功能僅確認畫面與編譯，尚未對真實倉庫實測。
 
-### 10. 其他
+### 10. exe 內嵌版本資源
+
+- `app.rc` 新增 `VERSIONINFO`（`#pragma code_page(65001)`），檔案版本與產品版本字串為建置時間 `YYYYMMDD_HHMMSS`，數字版本為 `年,月日,時分,秒`（每段不超過 65535）。
+- `build.ps1` 建置前產生 `version.h`、建置後刪除；`.gitignore` 加入 `version.h`。
+- 以檔案屬性驗證：`FileVersion` / `ProductVersion` 皆為建置時間，輸出檔名不變。
+
+### 11. 其他
 
 - 新增 `.gitignore` 後移除暫時腳本（`pw.ps1`、`shot*.ps1`）與對應規則。
 

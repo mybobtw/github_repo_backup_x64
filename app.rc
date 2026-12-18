@@ -1,1 +1,32 @@
+#pragma code_page(65001)
+#include <winver.h>
+#include "version.h"   // 由 build.ps1 產生：BUILD_VER_STR、BUILD_VER_NUM
+
 1 ICON "github-one.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION BUILD_VER_NUM
+ PRODUCTVERSION BUILD_VER_NUM
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040404b0"
+        BEGIN
+            VALUE "FileDescription", "GitHub 專案備份工具"
+            VALUE "FileVersion", BUILD_VER_STR
+            VALUE "InternalName", "github_repo_backup_x64"
+            VALUE "OriginalFilename", "github_repo_backup_x64.exe"
+            VALUE "ProductName", "github_repo_backup_x64"
+            VALUE "ProductVersion", BUILD_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0404, 1200
+    END
+END

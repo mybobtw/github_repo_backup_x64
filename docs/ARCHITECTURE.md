@@ -12,7 +12,7 @@
 | --- | --- |
 | `main.cpp` | 核心程式（909 行），涵蓋 Win32 UI、XML 設定、外部程式呼叫、備份與排程邏輯 |
 | `build.ps1` | MSVC 建置腳本，編譯 `app.rc` 與 `main.cpp` 產出獨立執行檔 |
-| `app.rc` | 資源腳本，嵌入圖示資源 `1 ICON "github-one.ico"` |
+| `app.rc` | 資源腳本，嵌入圖示資源 `1 ICON "github-one.ico"` 與 `VERSIONINFO` 版本資源（引入由 `build.ps1` 產生的 `version.h`） |
 | `github-one.ico` / `github-one_github-one.svg` | 應用程式圖示與原始向量圖 |
 | `build\github_repo_backup_x64.exe` | 建置產出的執行檔（列於 `.gitignore`） |
 | `build\github_repo_backup_x64.exe.manifest` | Windows 應用程式清單，宣告 `asInvoker` 權限與 Common Controls v6 視覺樣式（列於 `.gitignore`） |
@@ -28,7 +28,8 @@
 
 透過 `build.ps1` 使用 Visual Studio 2022 Build Tools（`vcvars64.bat`）編譯：
 
-1. `rc /nologo app.rc` 編譯圖示資源 `app.res`。
+0. 建置前產生 `version.h`：`BUILD_VER_STR`（`YYYYMMDD_HHMMSS`）與 `BUILD_VER_NUM`（`年,月日,時分,秒`），建置後刪除（列於 `.gitignore`）。
+1. `rc /nologo app.rc` 編譯圖示與版本資源 `app.res`。
 2. `cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE main.cpp app.res /Fe:build\github_repo_backup_x64.exe /link /MACHINE:X64 /SUBSYSTEM:WINDOWS ...`
    - 於 `main.cpp` 加上 `#ifndef _WIN64` 編譯期防呆，搭配 `/MACHINE:X64` 明確鎖定 64 位元（x64）目標。
    - 採用 `/MT` 靜態連結 C 執行階段，目標機器無需另裝 VC++ 可轉散發套件。
