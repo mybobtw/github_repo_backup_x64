@@ -1,4 +1,7 @@
-﻿// GitHub 專案備份工具 — Win32 + MSVC。依賴外部 gh / git / 7z。設定存與程式同名的 .xml。
+// GitHub 專案備份工具 — Win32 + MSVC (x64)。依賴外部 gh / git / 7z。設定存與程式同名的 .xml。
+#ifndef _WIN64
+#error "This program requires an x64 (64-bit Windows) target."
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commctrl.h>
@@ -190,7 +193,7 @@ static void LoadSettings() {
     SendMessageW(hAuto, BM_SETCHECK, g_autoStart ? BST_CHECKED : BST_UNCHECKED, 0); ApplyAutoStart();
     SendMessageW(hSchEn, BM_SETCHECK, g_schEn ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(hSchFreq, CB_SETCURSEL, g_schFreq, 0); SendMessageW(hSchDay, CB_SETCURSEL, g_schDay, 0);
-    { SYSTEMTIME st; GetLocalTime(&st); st.wHour = g_schHour; st.wMinute = g_schMin; DateTime_SetSystemtime(hSchTime, GDT_VALID, &st); }
+    { SYSTEMTIME st; GetLocalTime(&st); st.wHour = (WORD)g_schHour; st.wMinute = (WORD)g_schMin; DateTime_SetSystemtime(hSchTime, GDT_VALID, &st); }
     EnableWindow(hSchDay, g_schFreq == 1);
     SetWindowTextW(hOut, out.c_str()); SetWindowTextW(hGit, git.c_str());
     SetWindowTextW(hDays, std::to_wstring(g_authDays.load()).c_str());
@@ -199,26 +202,36 @@ static void LoadSettings() {
 }
 
 // ---------- 外部程式 ----------
-static int Run(const wstring& cmd, std::string* out) {
+// timeoutMs>0：逾時終止；abortOnStop：g_stop 時終止。回傳 -2 = 逾時、-3 = 已停止。
+static int Run(const wstring& cmd, std::string* out, DWORD timeoutMs = 120000, bool abortOnStop = false) {
     SECURITY_ATTRIBUTES sa{ sizeof sa, 0, TRUE };
     HANDLE r, w;
     if (!CreatePipe(&r, &w, &sa, 0)) return -1;
     SetHandleInformation(r, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, 0);   // stdin 不繼承
     STARTUPINFOW si{ sizeof si };
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE; si.hStdOutput = w; si.hStdError = w;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.wShowWindow = SW_HIDE; si.hStdOutput = w; si.hStdError = w; si.hStdInput = nul;
     PROCESS_INFORMATION pi{};
     wstring c = cmd;
     BOOL ok = CreateProcessW(0, c.data(), 0, 0, TRUE, CREATE_NO_WINDOW, 0, 0, &si, &pi);
-    CloseHandle(w);
+    CloseHandle(w); if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) { CloseHandle(r); if (out) *out = "無法啟動程式（路徑錯誤？）"; return -1; }
-    char buf[4096]; DWORD n;
-    while (ReadFile(r, buf, sizeof buf, &n, 0) && n) if (out) out->append(buf, n);
-    WaitForSingleObject(pi.hProcess, INFINITE);
+    char buf[4096]; DWORD n, avail;
+    ULONGLONG t0 = GetTickCount64();
+    int abortRc = 0;
+    for (;;) {
+        bool alive = WaitForSingleObject(pi.hProcess, 50) == WAIT_TIMEOUT;
+        while (PeekNamedPipe(r, 0, 0, 0, &avail, 0) && avail && ReadFile(r, buf, sizeof buf, &n, 0) && n)
+            if (out) out->append(buf, n);
+        if (!alive) break;
+        if (abortOnStop && g_stop) abortRc = -3;
+        else if (timeoutMs && GetTickCount64() - t0 > timeoutMs) abortRc = -2;
+        if (abortRc) { TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, 5000); break; }
+    }
     DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess); CloseHandle(pi.hThread); CloseHandle(r);
-    return (int)code;
+    return abortRc ? abortRc : (int)code;
 }
 static void Log(const wstring& s) { PostMessageW(hMain, WM_LOG, 0, (LPARAM)new wstring(s)); }
 static wstring Q(const wstring& s) { return L"\"" + s + L"\""; }
@@ -465,13 +478,18 @@ static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstri
         Log(L"▶ " + full + L"：複製中…");
         fs::remove_all(tmp, ec); fs::remove(arc, ec);
         std::string o;
-        int rc = Run(Q(gh) + L" repo clone " + Q(full) + L" " + Q(tmp + L"\\" + name), &o);
+        int rc = Run(Q(gh) + L" repo clone " + Q(full) + L" " + Q(tmp + L"\\" + name), &o, 3600000, true);
+        if (rc == -3) { Log(L"已停止"); fs::remove_all(tmp, ec); break; }
+        if (rc == -2) o = "逾時（60 分鐘）";
         if (rc) { Log(L"✘ 複製失敗：" + FromU8(o)); fs::remove_all(tmp, ec); fail++; tally(); continue; }
         Log(L"  壓縮中…");
         o.clear();
-        rc = Run(Q(z) + L" a -t7z -mx=5 " + Q(arc) + L" " + Q(tmp + L"\\" + name), &o);
+        rc = Run(Q(z) + L" a -t7z -mx=5 " + Q(arc) + L" " + Q(tmp + L"\\" + name), &o, 3600000, true);
         fs::remove_all(tmp, ec);
-        if (rc) { Log(L"✘ 壓縮失敗：" + FromU8(o)); fail++; tally(); continue; }
+        if (rc) { fs::remove(arc, ec);   // 清掉半成品
+            if (rc == -3) { Log(L"已停止"); break; }
+            if (rc == -2) o = "逾時（60 分鐘）";
+            Log(L"✘ 壓縮失敗：" + FromU8(o)); fail++; tally(); continue; }
         Log(L"✔ 完成：" + arc); ok++;
         Prune(outDir, name, g_keep);
         tally();
@@ -599,7 +617,7 @@ static void UpdateNext() {
         const ULONGLONG DAY = 864000000000ULL;
         auto toU = [](const SYSTEMTIME& st) { FILETIME f; SystemTimeToFileTime(&st, &f); return ((ULONGLONG)f.dwHighDateTime << 32) | f.dwLowDateTime; };
         SYSTEMTIME now; GetLocalTime(&now);
-        SYSTEMTIME c = now; c.wHour = g_schHour; c.wMinute = g_schMin; c.wSecond = 0; c.wMilliseconds = 0;
+        SYSTEMTIME c = now; c.wHour = (WORD)g_schHour; c.wMinute = (WORD)g_schMin; c.wSecond = 0; c.wMilliseconds = 0;
         ULONGLONG u = toU(c), n = toU(now);
         for (int i = 0; i < 9; i++, u += DAY) {
             FILETIME f{ (DWORD)u, (DWORD)(u >> 32) }; SYSTEMTIME cs; FileTimeToSystemTime(&f, &cs);
@@ -790,7 +808,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case IDC_SCH_EN: SchChanged(); break;
         case IDC_AUTOSTART: SaveSettings(); break;
         case IDC_SCH_FREQ: case IDC_SCH_DAY: if (HIWORD(w) == CBN_SELCHANGE) SchChanged(); break;
-        case IDC_STOP: g_stop = true; Log(L"將於目前專案完成後停止…"); break;
+        case IDC_STOP: g_stop = true; Log(L"停止中…"); break;
         case IDC_SAVE: SaveSettings(); MessageBoxW(h, L"設定已儲存。", L"提示", MB_ICONINFORMATION); break;
         case IDC_BROWSE: {
             wchar_t p[MAX_PATH]; BROWSEINFOW bi{}; bi.hwndOwner = h; bi.pszDisplayName = p; bi.lpszTitle = L"選擇備份資料夾";
