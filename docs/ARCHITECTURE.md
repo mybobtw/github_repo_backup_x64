@@ -85,7 +85,7 @@ flowchart TD
   - `TabProc`（L657–L685）子類化 `WC_TABCONTROLW`，透過裁剪區域與 `RoundRect` 繪製高度 32px 的上圓角彩色分頁，並於底部繪製選中分頁色的底線（色彩表 `C_TAB`）。
   - `DrawItem`（L547–L576）處理 `BS_OWNERDRAW` 按鈕（色彩表 `C_BTN`），繪製圓角按鈕與按下／停用狀態。
 - **五個分頁（由 `g_pg[5]` 管理顯示切換）**：
-  1. **專案備份（index 0）**：`WC_LISTVIEWW`（`LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT`）顯示「專案名稱」「公開狀態」，搭配重新整理、全選、全不選、開始備份、停止按鈕。
+  1. **專案備份（index 0）**：`WC_LISTVIEWW`（`LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES`，`NM_CUSTOMDRAW` 依公開狀態著色：公開紅、私人綠、內部藍）顯示「專案名稱」「公開狀態」，搭配重新整理、全選、全不選、開始備份、停止按鈕。
   2. **設定（index 1）**：備份資料夾（含 `SHBrowseForFolderW` 瀏覽按鈕）、`git` / `gh` / `7z` 路徑、授權有效天數（1–365）、保留備份份數（1–999）、開機自動啟動核取方塊、儲存設定、檢查環境。
   3. **執行記錄（index 2）**：`RICHEDIT50W`（`Msftedit.dll`），啟用 `EM_AUTOURLDETECT` 與 `EN_LINK`，在 `WM_NOTIFY` 攔截滑鼠左鍵放開事件並用 `ShellExecuteW` 開啟 `https://` 網址；切至該頁時強制 `EM_SCROLLCARET` 與 `RedrawWindow`。
   4. **排程（index 3）**：啟用排程核取方塊、頻率（每日／每週）、星期（週一～週日）、時間（`SysDateTimePick32`，格式 `HH:mm`）、下次執行時間預覽文字、立即執行備份按鈕。
@@ -98,7 +98,7 @@ flowchart TD
 - `SaveSettings()`（L129–L167）從 UI 讀取目前勾選專案（若 ListView 已有項目則更新 `g_checked`）、規範數值範圍後輸出為 UTF-8 XML。
 
 ### 4.4 外部程式執行與 GitHub 驗證（L205–L252、L370–L435）
-- `Run(cmd, out)`（L205–L225）：以匿名管線導向 stdout/stderr，並用 `CREATE_NO_WINDOW` 隱藏視窗執行子程序，同步讀取輸出並回傳結束碼。
+- `Run(cmd, out, timeoutMs, abortOnStop)`：以匿名管線導向 stdout/stderr，stdin 接 `NUL`，用 `CREATE_NO_WINDOW` 隱藏視窗執行子程序；以 `PeekNamedPipe` 加 50 ms 輪詢讀取輸出。逾時（預設 120 秒；備份用 60 分鐘）回傳 `-2`，`abortOnStop` 且 `g_stop` 時回傳 `-3`，兩者皆 `TerminateProcess`。
 - `CheckAuth(gh)`（L229–L252）：執行 `gh auth status -h github.com`。若已登入且 `now - g_authTime > Ttl()`（預設 7 天），自動執行 `gh auth logout -h github.com` 清除憑證並要求重新授權。
 - `Login(gh)`（L391–L425）：以非阻塞方式讀取 `gh auth login -h github.com -p https -w` 的輸出串流並即時寫入記錄；解析到 `code (...)` 後發送 `WM_CODE` 複製到剪貼簿並開啟 `https://github.com/login/device`；登入成功後更新 `g_authTime` 並自動呼叫 `ListRepos(gh)`。
 - `Logout(gh)`（L427–L435）：執行 `gh auth logout -h github.com`，重設 `g_authTime` 並清空專案清單。
@@ -116,14 +116,14 @@ flowchart TD
   2. 壓縮為 `<outDir>\<YYYYMMDD_HHMMSS_name>.7z`（`7z a -t7z -mx=5`）。
   3. 清除暫存目錄 `_tmp_<name>`。
   4. 呼叫 `Prune(outDir, name, g_keep)`（L438–L453）：掃描目錄內嚴格符合 `YYYYMMDD_HHMMSS_<name>.7z` 或舊格式 `YYYYMMDD_<name>.7z` 的檔案，依時間由新到舊排序並刪除超出 `g_keep` 份數的舊檔。
-  5. 每處理完一個專案即輸出 `進度：成功 X / N`；若使用者按下停止（`g_stop`），會在當前專案完成後中止迴圈。
+  5. 每處理完一個專案即輸出 `進度：成功 X / N`；若使用者按下停止（`g_stop`），立即終止目前的 `gh` / `7z` 子程序並中止迴圈；壓縮失敗、逾時或被停止時會刪除半成品 `.7z`。
 
 ### 4.7 排程、系統匣與開機啟動（L62–L71、L599–L654）
 - `SchedTick()`（L619–L629）：由 `WM_TIMER`（每 20,000 ms）觸發，更新「下次執行」顯示文字（`UpdateNext`），並在排程啟用且非執行／登入狀態時檢查：
   - 頻率條件：每日，或每週且 `wDayOfWeek == (g_schDay + 1) % 7`（將 `0=週一..6=週日` 對應到 Windows `SYSTEMTIME` 的 `0=週日..6=週六`）。
   - 防重複條件：當天尚未成功啟動（`g_lastRun`）且當天尚未嘗試過（`g_lastTry`，避免失敗後同日無限重試）。
   - 時間條件：目前時分已達或超過設定時間（含開機補跑邏輯）。
-- `ApplyAutoStart()`（L62–L71）：讀寫登錄檔 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 鍵值 `github_backup_x64`（內容為 `"<exe路徑>" /tray`）。
+- `ApplyAutoStart()`（L62–L71）：讀寫登錄檔 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 鍵值 `github_backup_x64`（內容為 `"<exe路徑>" /tray`），並一律先刪除舊名稱 `github_Backup`。
 - 關閉行為（`WM_CLOSE`，L879–L882）：若已啟用排程且非從系統匣選單點選「結束」（`!g_quit`），則儲存設定、隱藏主視窗並加入系統匣（`TrayAdd`），顯示氣球提示繼續待命。
 
 ---

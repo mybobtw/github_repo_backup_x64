@@ -4,6 +4,37 @@
 
 ---
 
+## 2026-12-18
+
+### 1. `Run()` 加入逾時與中止，修正備份半成品
+
+- **異動檔案**：`main.cpp`
+- **異動內容**：
+  1. `Run(cmd, out, timeoutMs = 120000, abortOnStop = false)`：改以 `PeekNamedPipe` 加 50 ms 輪詢，不再 `INFINITE` 等待；逾時回傳 `-2`、因停止中止回傳 `-3`，兩者皆 `TerminateProcess`。子程序 stdin 改接 `NUL`，不再繼承 `GetStdHandle`。
+  2. `Backup()`：clone 與壓縮逾時設為 60 分鐘並啟用 `abortOnStop`。按「停止」立即終止目前子程序（原為當前專案完成後才停）。壓縮失敗、逾時或被停止時刪除半成品 `.7z`；clone 被停止時刪除暫存目錄。
+
+### 2. 建置輸出改到 `build\`
+
+- `build.ps1` 先建立 `build\`，以 `/Fe:build\github_backup_x64.exe` 輸出；設定檔 `.xml` 與 `.manifest` 隨 exe 在 `build\`。
+
+### 3. 程式與遠端倉庫改名 `github_backup_x64`
+
+- 執行檔、設定檔、視窗類別、單一執行個體 mutex、開機自啟登錄值名稱皆改為 `github_backup_x64`。
+- `ApplyAutoStart()` 會刪除舊名稱 `github_Backup` 的自啟值。
+- 遠端倉庫由 `github_Backup` 改名為 `github_backup_x64`（私人），本機 `origin` 已更新。
+- 本機資料夾 `Bak_Github_Repo` 尚未改名（工作階段占用中），待手動改為 `github_backup_x64`。
+
+### 4. 專案清單加格線與狀態著色
+
+- ListView 加上 `LVS_EX_GRIDLINES`。
+- 以 `NM_CUSTOMDRAW` 依公開狀態著色「公開狀態」欄：公開＝紅、私人＝綠、內部＝藍。
+
+### 5. 其他
+
+- 新增 `.gitignore` 後移除暫時腳本（`pw.ps1`、`shot*.ps1`）與對應規則。
+
+---
+
 ## 2026-12-15
 
 ### 1. 明確鎖定 x64 目標與清除 `/W4` 編譯警告
