@@ -3,7 +3,4 @@
 *.obj
 *.res
 *.xml
-shot*.ps1
 .claude/
-pw.ps1
-shot*.ps1
