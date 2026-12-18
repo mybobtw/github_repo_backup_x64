@@ -47,7 +47,13 @@
 - `git`、`gh`、`7z` 路徑各加「瀏覽…」按鈕（`IDC_BROWSE_GIT` / `_GH` / `_7Z`），以 `GetOpenFileNameW` 選 `.exe`；`build.ps1` 加連結 `comdlg32.lib`。
 - 登入狀態文字改依最後一個頁籤右緣定位（`TabCtrl_GetItemRect`），避免與 6 個頁籤重疊；視窗預設與最小寬度 840 → 900。
 
-### 8. 其他
+### 8. 程式與遠端倉庫再次改名 `github_repo_backup_x64`
+
+- 執行檔、設定檔、視窗類別、mutex、自啟登錄值名稱改為 `github_repo_backup_x64`；`ApplyAutoStart()` 一併清除舊名稱 `github_Backup`、`github_backup_x64` 的自啟值。
+- 遠端倉庫改名為 `github_repo_backup_x64`，本機 `origin` 已更新。本機資料夾名稱未動。
+- 以上各節出現的舊名稱為當時紀錄，不回改。
+
+### 9. 其他
 
 - 新增 `.gitignore` 後移除暫時腳本（`pw.ps1`、`shot*.ps1`）與對應規則。
 
