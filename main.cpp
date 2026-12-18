@@ -715,7 +715,7 @@ static void Create() {
     HWND logo = Mk(L"STATIC", L"", SS_ICON | WS_VISIBLE, IDC_LOGO);
     SendMessageW(logo, STM_SETICON, (WPARAM)LoadImageW(GetModuleHandleW(0), MAKEINTRESOURCEW(1), IMAGE_ICON, 24, 24, 0), 0);
     hList = Mk(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, IDC_LIST);
-    ListView_SetExtendedListViewStyle(hList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
+    ListView_SetExtendedListViewStyle(hList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
     LVCOLUMNW c0{ LVCF_WIDTH | LVCF_TEXT, 0, 600, (LPWSTR)L"專案名稱" }; ListView_InsertColumn(hList, 0, &c0);
     LVCOLUMNW c1{ LVCF_WIDTH | LVCF_TEXT, 0, 110, (LPWSTR)L"公開狀態" }; ListView_InsertColumn(hList, 1, &c1);
     g_pg[0] = { hList };
@@ -784,6 +784,23 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (wcsncmp(u, L"https://", 8) == 0) ShellExecuteW(0, L"open", u, 0, 0, SW_SHOWNORMAL);
             }
             return 0;
+        }
+        if (((NMHDR*)l)->idFrom == IDC_LIST && ((NMHDR*)l)->code == NM_CUSTOMDRAW) {   // 依公開狀態著色
+            auto* cd = (NMLVCUSTOMDRAW*)l;
+            switch (cd->nmcd.dwDrawStage) {
+            case CDDS_PREPAINT: return CDRF_NOTIFYITEMDRAW;
+            case CDDS_ITEMPREPAINT: return CDRF_NOTIFYSUBITEMDRAW;
+            case CDDS_ITEMPREPAINT | CDDS_SUBITEM:
+                if (cd->iSubItem == 1) {
+                    wchar_t b[32] = {}; ListView_GetItemText(hList, (int)cd->nmcd.dwItemSpec, 1, b, 32);
+                    wstring v = b;
+                    if (v == L"公開") { cd->clrTextBk = RGB(255, 222, 222); cd->clrText = RGB(180, 0, 0); }
+                    else if (v == L"私人") { cd->clrTextBk = RGB(220, 242, 228); cd->clrText = RGB(20, 110, 50); }
+                    else if (v == L"內部") { cd->clrTextBk = RGB(222, 233, 250); cd->clrText = RGB(30, 70, 160); }
+                }
+                return CDRF_NEWFONT;
+            }
+            return CDRF_DODEFAULT;
         }
         if (((NMHDR*)l)->idFrom == IDC_TAB && ((NMHDR*)l)->code == TCN_SELCHANGE) ShowPage(TabCtrl_GetCurSel(hTab));
         else if (((NMHDR*)l)->idFrom == IDC_SCH_TIME && ((NMHDR*)l)->code == DTN_DATETIMECHANGE) SchChanged();
