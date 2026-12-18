@@ -1,6 +1,6 @@
 # 異動紀錄
 
-本文件記錄 `github_Backup` 專案的程式修改、建置調整、文件新增與編譯驗證動作。依專案規範，Markdown 文件統一置於 `docs\` 目錄。
+本文件記錄 `github_backup_x64` 專案的程式修改、建置調整、文件新增與編譯驗證動作。依專案規範，Markdown 文件統一置於 `docs\` 目錄。
 
 ---
 
@@ -24,10 +24,10 @@
 ### 2. 重新編譯與 PE 標頭驗證
 
 - **執行指令**：`powershell -File build.ps1`
-- **產出檔案**：`build\github_Backup.exe`、`build\github_Backup.exe.manifest`（列於 `.gitignore`，不納入版控）
+- **產出檔案**：`build\github_backup_x64.exe`、`build\github_backup_x64.exe.manifest`（列於 `.gitignore`，不納入版控）
 - **驗證結果**：
   - 編譯退出碼 `0`，`/W4` 層級下為 0 警告、0 錯誤。
-  - 透過 `dumpbin /headers build\github_Backup.exe` 檢查輸出：
+  - 透過 `dumpbin /headers build\github_backup_x64.exe` 檢查輸出：
     - `8664 machine (x64)`
     - `20B magic # (PE32+)`
     - `6.00 subsystem version`

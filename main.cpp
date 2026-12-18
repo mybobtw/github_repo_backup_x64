@@ -62,11 +62,12 @@ wstring g_ini;
 static void ApplyAutoStart() {
     HKEY k;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return;
+    RegDeleteValueW(k, L"github_Backup");   // 清除舊名稱的自啟項
     if (g_autoStart) {
         wchar_t p[MAX_PATH]; GetModuleFileNameW(0, p, MAX_PATH);
         wstring v = L"\"" + wstring(p) + L"\" /tray";
-        RegSetValueExW(k, L"github_Backup", 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * 2));
-    } else RegDeleteValueW(k, L"github_Backup");
+        RegSetValueExW(k, L"github_backup_x64", 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * 2));
+    } else RegDeleteValueW(k, L"github_backup_x64");
     RegCloseKey(k);
 }
 
@@ -901,9 +902,9 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int show) {
-    CreateMutexW(0, TRUE, L"github_Backup_SingleInstance");
+    CreateMutexW(0, TRUE, L"github_backup_x64_SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {   // 已在執行：喚回既有視窗
-        if (HWND e = FindWindowW(L"github_Backup", 0)) PostMessageW(e, WM_TRAY, 0, WM_LBUTTONDBLCLK);
+        if (HWND e = FindWindowW(L"github_backup_x64", 0)) PostMessageW(e, WM_TRAY, 0, WM_LBUTTONDBLCLK);
         return 0;
     }
     wchar_t p[MAX_PATH]; GetModuleFileNameW(0, p, MAX_PATH);
@@ -911,10 +912,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int show) {
     g_ini = exe.replace_extension(L".xml").wstring();       // 設定檔主檔名與程式相同
     std::error_code ec;
     if (fs::exists(old, ec) && !fs::exists(g_ini, ec)) fs::rename(old, g_ini, ec);   // 沿用舊設定
-    WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"github_Backup";
+    WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"github_backup_x64";
     wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1)); wc.hCursor = LoadCursor(0, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     RegisterClassW(&wc);
-    HWND w = CreateWindowW(L"github_Backup", L"GitHub 專案備份工具", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 840, 580, 0, 0, hi, 0);
+    HWND w = CreateWindowW(L"github_backup_x64", L"GitHub 專案備份工具", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 840, 580, 0, 0, hi, 0);
     if (wcsstr(cmd, L"/tray") && g_schEn) TrayAdd();   // 開機自動啟動：直接縮在系統匣
     else ShowWindow(w, show);
     MSG m;

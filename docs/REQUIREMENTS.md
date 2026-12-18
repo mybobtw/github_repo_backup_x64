@@ -1,6 +1,6 @@
 # 需求清單
 
-github_Backup 的需求，依提出順序整理。狀態欄為目前實作狀況。
+github_backup_x64 的需求，依提出順序整理。狀態欄為目前實作狀況。
 
 ## 一、原始需求
 
@@ -70,8 +70,8 @@ github_Backup 的需求，依提出順序整理。狀態欄為目前實作狀況
 
 | 需求 | 狀態 |
 | --- | --- |
-| 程式名稱統一為 `github_Backup` | 完成 |
-| 設定檔主檔名與程式相同（`github_Backup.xml`） | 完成 |
+| 程式名稱統一為 `github_backup_x64` | 完成 |
+| 設定檔主檔名與程式相同（`github_backup_x64.xml`） | 完成 |
 | 所有 `.md` 放在 `docs\` | 完成 |
 | 原始碼上傳到 GitHub 私人倉庫 `github_Backup` | 完成 |
 

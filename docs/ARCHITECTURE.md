@@ -1,12 +1,12 @@
 # 架構與程式碼分析
 
-本文整理 `github_Backup` 專案的檔案結構、建置方式、執行模型、各模組職責與實作細節。依專案慣例，Markdown 文件統一置於 `docs\` 目錄。
+本文整理 `github_backup_x64` 專案的檔案結構、建置方式、執行模型、各模組職責與實作細節。依專案慣例，Markdown 文件統一置於 `docs\` 目錄。
 
 ---
 
 ## 1. 專案定位與檔案結構
 
-`github_Backup` 是一個原生 Windows 桌面應用程式，以單一主要原始檔搭配 Win32 API 實作，透過呼叫外部 CLI 工具（`gh`、`git`、`7z` / `7za` / `7zr`）完成 GitHub 專案清單取得、複製與 `.7z` 壓縮備份，並支援排程與系統匣常駐。
+`github_backup_x64` 是一個原生 Windows 桌面應用程式，以單一主要原始檔搭配 Win32 API 實作，透過呼叫外部 CLI 工具（`gh`、`git`、`7z` / `7za` / `7zr`）完成 GitHub 專案清單取得、複製與 `.7z` 壓縮備份，並支援排程與系統匣常駐。
 
 | 檔案 / 目錄 | 用途說明 |
 | --- | --- |
@@ -14,9 +14,9 @@
 | `build.ps1` | MSVC 建置腳本，編譯 `app.rc` 與 `main.cpp` 產出獨立執行檔 |
 | `app.rc` | 資源腳本，嵌入圖示資源 `1 ICON "github-one.ico"` |
 | `github-one.ico` / `github-one_github-one.svg` | 應用程式圖示與原始向量圖 |
-| `build\github_Backup.exe` | 建置產出的執行檔（列於 `.gitignore`） |
-| `build\github_Backup.exe.manifest` | Windows 應用程式清單，宣告 `asInvoker` 權限與 Common Controls v6 視覺樣式（列於 `.gitignore`） |
-| `github_Backup.xml` | 執行期設定檔，儲存路徑、保留份數、排程與已勾選專案（列於 `.gitignore`） |
+| `build\github_backup_x64.exe` | 建置產出的執行檔（列於 `.gitignore`） |
+| `build\github_backup_x64.exe.manifest` | Windows 應用程式清單，宣告 `asInvoker` 權限與 Common Controls v6 視覺樣式（列於 `.gitignore`） |
+| `github_backup_x64.xml` | 執行期設定檔，儲存路徑、保留份數、排程與已勾選專案（列於 `.gitignore`） |
 | `docs/README.md` | 使用說明與設定欄位文件 |
 | `docs/REQUIREMENTS.md` | 需求清單與目前實作狀態 |
 | `docs/ARCHITECTURE.md` | 架構與程式碼分析文件 |
@@ -29,7 +29,7 @@
 透過 `build.ps1` 使用 Visual Studio 2022 Build Tools（`vcvars64.bat`）編譯：
 
 1. `rc /nologo app.rc` 編譯圖示資源 `app.res`。
-2. `cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE main.cpp app.res /Fe:build\github_Backup.exe /link /MACHINE:X64 /SUBSYSTEM:WINDOWS ...`
+2. `cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE main.cpp app.res /Fe:build\github_backup_x64.exe /link /MACHINE:X64 /SUBSYSTEM:WINDOWS ...`
    - 於 `main.cpp` 加上 `#ifndef _WIN64` 編譯期防呆，搭配 `/MACHINE:X64` 明確鎖定 64 位元（x64）目標。
    - 採用 `/MT` 靜態連結 C 執行階段，目標機器無需另裝 VC++ 可轉散發套件。
    - 連結系統函式庫：`user32.lib`、`gdi32.lib`、`comctl32.lib`、`shell32.lib`、`ole32.lib`、`advapi32.lib`。
@@ -76,7 +76,7 @@ flowchart TD
 ## 4. 主要模組職責（`main.cpp`）
 
 ### 4.1 進入點與單一實例管理（`wWinMain`，L888–L908）
-- 建立具名互斥鎖 `github_Backup_SingleInstance`；若 `ERROR_ALREADY_EXISTS`，以 `FindWindowW(L"github_Backup", 0)` 找到既有視窗並送出 `WM_TRAY` 喚回前景。
+- 建立具名互斥鎖 `github_backup_x64_SingleInstance`；若 `ERROR_ALREADY_EXISTS`，以 `FindWindowW(L"github_backup_x64", 0)` 找到既有視窗並送出 `WM_TRAY` 喚回前景。
 - 將 `g_ini` 設為與 exe 同目錄同主檔名的 `.xml`；若偵測到舊檔名 `backup_settings.xml` 且新檔尚不存在，自動更名沿用。
 - 檢查命令列是否含 `/tray`：若同時已啟用排程（`g_schEn`），啟動時不顯示主視窗，直接呼叫 `TrayAdd()` 常駐於系統匣。
 
@@ -123,7 +123,7 @@ flowchart TD
   - 頻率條件：每日，或每週且 `wDayOfWeek == (g_schDay + 1) % 7`（將 `0=週一..6=週日` 對應到 Windows `SYSTEMTIME` 的 `0=週日..6=週六`）。
   - 防重複條件：當天尚未成功啟動（`g_lastRun`）且當天尚未嘗試過（`g_lastTry`，避免失敗後同日無限重試）。
   - 時間條件：目前時分已達或超過設定時間（含開機補跑邏輯）。
-- `ApplyAutoStart()`（L62–L71）：讀寫登錄檔 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 鍵值 `github_Backup`（內容為 `"<exe路徑>" /tray`）。
+- `ApplyAutoStart()`（L62–L71）：讀寫登錄檔 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 鍵值 `github_backup_x64`（內容為 `"<exe路徑>" /tray`）。
 - 關閉行為（`WM_CLOSE`，L879–L882）：若已啟用排程且非從系統匣選單點選「結束」（`!g_quit`），則儲存設定、隱藏主視窗並加入系統匣（`TrayAdd`），顯示氣球提示繼續待命。
 
 ---
