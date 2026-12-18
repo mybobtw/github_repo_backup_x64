@@ -24,10 +24,10 @@
 ### 2. 重新編譯與 PE 標頭驗證
 
 - **執行指令**：`powershell -File build.ps1`
-- **產出檔案**：`github_Backup.exe`、`github_Backup.exe.manifest`（列於 `.gitignore`，不納入版控）
+- **產出檔案**：`build\github_Backup.exe`、`build\github_Backup.exe.manifest`（列於 `.gitignore`，不納入版控）
 - **驗證結果**：
   - 編譯退出碼 `0`，`/W4` 層級下為 0 警告、0 錯誤。
-  - 透過 `dumpbin /headers github_Backup.exe` 檢查輸出：
+  - 透過 `dumpbin /headers build\github_Backup.exe` 檢查輸出：
     - `8664 machine (x64)`
     - `20B magic # (PE32+)`
     - `6.00 subsystem version`

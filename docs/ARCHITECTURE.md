@@ -14,8 +14,8 @@
 | `build.ps1` | MSVC 建置腳本，編譯 `app.rc` 與 `main.cpp` 產出獨立執行檔 |
 | `app.rc` | 資源腳本，嵌入圖示資源 `1 ICON "github-one.ico"` |
 | `github-one.ico` / `github-one_github-one.svg` | 應用程式圖示與原始向量圖 |
-| `github_Backup.exe` | 建置產出的執行檔（列於 `.gitignore`） |
-| `github_Backup.exe.manifest` | Windows 應用程式清單，宣告 `asInvoker` 權限與 Common Controls v6 視覺樣式（列於 `.gitignore`） |
+| `build\github_Backup.exe` | 建置產出的執行檔（列於 `.gitignore`） |
+| `build\github_Backup.exe.manifest` | Windows 應用程式清單，宣告 `asInvoker` 權限與 Common Controls v6 視覺樣式（列於 `.gitignore`） |
 | `github_Backup.xml` | 執行期設定檔，儲存路徑、保留份數、排程與已勾選專案（列於 `.gitignore`） |
 | `docs/README.md` | 使用說明與設定欄位文件 |
 | `docs/REQUIREMENTS.md` | 需求清單與目前實作狀態 |
@@ -29,7 +29,7 @@
 透過 `build.ps1` 使用 Visual Studio 2022 Build Tools（`vcvars64.bat`）編譯：
 
 1. `rc /nologo app.rc` 編譯圖示資源 `app.res`。
-2. `cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE main.cpp app.res /Fe:github_Backup.exe /link /MACHINE:X64 /SUBSYSTEM:WINDOWS ...`
+2. `cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE main.cpp app.res /Fe:build\github_Backup.exe /link /MACHINE:X64 /SUBSYSTEM:WINDOWS ...`
    - 於 `main.cpp` 加上 `#ifndef _WIN64` 編譯期防呆，搭配 `/MACHINE:X64` 明確鎖定 64 位元（x64）目標。
    - 採用 `/MT` 靜態連結 C 執行階段，目標機器無需另裝 VC++ 可轉散發套件。
    - 連結系統函式庫：`user32.lib`、`gdi32.lib`、`comctl32.lib`、`shell32.lib`、`ole32.lib`、`advapi32.lib`。
