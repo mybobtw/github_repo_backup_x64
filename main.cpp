@@ -123,7 +123,7 @@ static std::vector<wstring> CheckedNames() {
     for (int i = 0; i < n; i++) {
         if (!ListView_GetCheckState(hList, i)) continue;
         wchar_t b[512];
-        ListView_GetItemText(hList, i, 0, b, 512);
+        ListView_GetItemText(hList, i, 1, b, 512);
         v.push_back(b);
     }
     return v;
@@ -555,7 +555,7 @@ static void Layout() {
     MoveWindow(GetDlgItem(hMain, IDC_LOGO), W - 20 - 24, 12, 24, 24, TRUE);
     int x = 20, y = 52, w = W - 40;
     MoveWindow(hList, x, y, w, H - y - 70, TRUE);
-    ListView_SetColumnWidth(hList, 1, 110); ListView_SetColumnWidth(hList, 0, max(100, w - 110 - 24));
+    ListView_SetColumnWidth(hList, 0, 80); ListView_SetColumnWidth(hList, 2, 110); ListView_SetColumnWidth(hList, 1, max(100, w - 80 - 110 - 24));
     int by = H - 56, bw = 96;
     int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP };
     for (int i = 0; i < 5; i++) MoveWindow(GetDlgItem(hMain, ids[i]), x + i * (bw + 8), by, bw, 32, TRUE);
@@ -755,8 +755,9 @@ static void Create() {
     SendMessageW(logo, STM_SETICON, (WPARAM)LoadImageW(GetModuleHandleW(0), MAKEINTRESOURCEW(1), IMAGE_ICON, 24, 24, 0), 0);
     hList = Mk(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, IDC_LIST);
     ListView_SetExtendedListViewStyle(hList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-    LVCOLUMNW c0{ LVCF_WIDTH | LVCF_TEXT, 0, 600, (LPWSTR)L"專案名稱" }; ListView_InsertColumn(hList, 0, &c0);
-    LVCOLUMNW c1{ LVCF_WIDTH | LVCF_TEXT, 0, 110, (LPWSTR)L"公開狀態" }; ListView_InsertColumn(hList, 1, &c1);
+    LVCOLUMNW c0{ LVCF_WIDTH | LVCF_TEXT, 0, 80, (LPWSTR)L"序號" }; ListView_InsertColumn(hList, 0, &c0);   // 勾選框在此欄
+    LVCOLUMNW c1{ LVCF_WIDTH | LVCF_TEXT, 0, 500, (LPWSTR)L"專案名稱" }; ListView_InsertColumn(hList, 1, &c1);
+    LVCOLUMNW c2{ LVCF_WIDTH | LVCF_TEXT, 0, 110, (LPWSTR)L"公開狀態" }; ListView_InsertColumn(hList, 2, &c2);
     g_pg[0] = { hList };
     const struct { int id; const wchar_t* t; } bt[] = { { IDC_REFRESH, L"重新整理" }, { IDC_ALL, L"全選" }, { IDC_NONE, L"全不選" },
                                                           { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" } };
@@ -835,8 +836,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             case CDDS_PREPAINT: return CDRF_NOTIFYITEMDRAW;
             case CDDS_ITEMPREPAINT: return CDRF_NOTIFYSUBITEMDRAW;
             case CDDS_ITEMPREPAINT | CDDS_SUBITEM:
-                if (cd->iSubItem == 1) {
-                    wchar_t b[32] = {}; ListView_GetItemText(hList, (int)cd->nmcd.dwItemSpec, 1, b, 32);
+                if (cd->iSubItem == 2) {
+                    wchar_t b[32] = {}; ListView_GetItemText(hList, (int)cd->nmcd.dwItemSpec, 2, b, 32);
                     wstring v = b;
                     if (v == L"公開") { cd->clrTextBk = RGB(255, 222, 222); cd->clrText = RGB(180, 0, 0); }
                     else if (v == L"私人") { cd->clrTextBk = RGB(220, 242, 228); cd->clrText = RGB(20, 110, 50); }
@@ -900,9 +901,11 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             for (auto& row : *v) {
                 size_t t = row.find(L'\t');
                 wstring r = row.substr(0, t), vis = t == wstring::npos ? L"" : row.substr(t + 1);
-                LVITEMW it{ LVIF_TEXT, i }; it.pszText = (LPWSTR)r.c_str();
+                wstring no = std::to_wstring(i + 1);
+                LVITEMW it{ LVIF_TEXT, i }; it.pszText = (LPWSTR)no.c_str();
                 ListView_InsertItem(hList, &it);
-                ListView_SetItemText(hList, i, 1, (LPWSTR)vis.c_str());
+                ListView_SetItemText(hList, i, 1, (LPWSTR)r.c_str());
+                ListView_SetItemText(hList, i, 2, (LPWSTR)vis.c_str());
                 for (auto& c : g_checked) if (c == r) { ListView_SetCheckState(hList, i, TRUE); break; }
                 i++;
             }
