@@ -90,6 +90,7 @@ flowchart TD
   3. **執行記錄（index 2）**：`RICHEDIT50W`（`Msftedit.dll`），啟用 `EM_AUTOURLDETECT` 與 `EN_LINK`，在 `WM_NOTIFY` 攔截滑鼠左鍵放開事件並用 `ShellExecuteW` 開啟 `https://` 網址；切至該頁時強制 `EM_SCROLLCARET` 與 `RedrawWindow`。
   4. **排程（index 3）**：啟用排程核取方塊、頻率（每日／每週）、星期（週一～週日）、時間（`SysDateTimePick32`，格式 `HH:mm`）、下次執行時間預覽文字、立即執行備份按鈕。
   5. **環境需求（index 4）**：4 欄 `WC_LISTVIEWW`（項目、用途、狀態、版本／位置／說明），切入該頁或點擊「重新檢查」時觸發 `StartEnvScan()`。
+  6. **備份記錄（index 5）**：`WC_LISTVIEWW`（`LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES`）列出備份資料夾內的 `.7z`。`RefreshHistory()` 掃描目錄並依檔名時間由新到舊排序，於切頁、手動重新整理與 `WM_DONE` 時呼叫；另有「開啟備份資料夾」按鈕。
 - **全域頂部列**：不屬於任何分頁，常駐顯示認證狀態 `IDC_AUTH`、桃紅色 `登入 GitHub` / `登出 GitHub` 按鈕（`IDC_LOGIN`）與 Logo 圖示（`IDC_LOGO`）。
 
 ### 4.3 XML 設定讀寫（L74–L202）

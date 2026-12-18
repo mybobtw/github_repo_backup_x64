@@ -29,7 +29,7 @@ enum {
     IDC_TAB = 100, IDC_LIST, IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP,
     IDC_OUT, IDC_GIT, IDC_GH, IDC_7Z, IDC_BROWSE, IDC_SAVE, IDC_LOG,
     IDC_LBL1, IDC_LBL2, IDC_LBL3, IDC_LBL4, IDC_LOGO, IDC_LOGIN, IDC_AUTH, IDC_CHECK, IDC_LBL5, IDC_DAYS,
-    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH
+    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN
 };
 std::atomic<bool> g_authOk{ false }, g_logging{ false };
 std::atomic<long long> g_authTime{ 0 };            // 授權時間（Unix 秒），存於 XML
@@ -44,15 +44,16 @@ static long long Ttl() { return g_authDays * 86400LL; }
 const UINT WM_AUTH = WM_APP + 4, WM_ENV = WM_APP + 5, WM_CODE = WM_APP + 6, WM_SAVE = WM_APP + 7, WM_TRAY = WM_APP + 8, WM_ENVROWS = WM_APP + 9, WM_LOG = WM_APP + 1, WM_DONE = WM_APP + 2, WM_REPOS = WM_APP + 3;
 
 // 每個分頁、按鈕的顏色
-const COLORREF C_TAB[5] = { RGB(33, 110, 200), RGB(40, 150, 80), RGB(215, 120, 20), RGB(150, 70, 160), RGB(0, 140, 150) };
+const COLORREF C_TAB[6] = { RGB(33, 110, 200), RGB(40, 150, 80), RGB(215, 120, 20), RGB(150, 70, 160), RGB(0, 140, 150), RGB(190, 60, 70) };
 struct BtnColor { int id; COLORREF c; };
 const BtnColor C_BTN[] = {
     { IDC_REFRESH, RGB(33, 110, 200) }, { IDC_ALL, RGB(0, 150, 160) }, { IDC_NONE, RGB(110, 120, 130) },
     { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
+    { IDC_HIST_REFRESH, RGB(190, 60, 70) }, { IDC_HIST_OPEN, RGB(110, 120, 130) },
     { IDC_BROWSE, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) },
 };
 
-HWND hMain, hTab, hList, hLog, hOut, hGit, hGh, h7z, hDays, hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext, hAuto, hKeep, hEnv;
+HWND hMain, hTab, hList, hLog, hOut, hGit, hGh, h7z, hDays, hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext, hAuto, hKeep, hEnv, hHist;
 HFONT hFont, hBold;
 std::vector<wstring> g_checked;           // 上次勾選的專案（來自 XML）
 std::atomic<bool> g_run{ false }, g_stop{ false };
@@ -503,10 +504,43 @@ static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstri
 static HWND Mk(const wchar_t* cls, const wchar_t* txt, DWORD st, int id, DWORD ex = 0) {
     return CreateWindowExW(ex, cls, txt, WS_CHILD | st, 0, 0, 0, 0, hMain, (HMENU)(INT_PTR)id, 0, 0);
 }
-static std::vector<HWND> g_pg[5];
+static std::vector<HWND> g_pg[6];
+// 備份記錄頁：掃描備份資料夾內的 .7z，由新到舊列出（格式 YYYYMMDD_HHMMSS_名稱.7z，或舊格式 YYYYMMDD_名稱.7z）
+static void RefreshHistory() {
+    struct Row { wstring key, when, name, size, file; };
+    std::vector<Row> rows;
+    std::error_code ec;
+    auto dg = [](const wstring& f, size_t from, size_t n) { for (size_t i = from; i < from + n; i++) if (!iswdigit(f[i])) return false; return true; };
+    for (auto& e : fs::directory_iterator(GetText(hOut), ec)) {
+        wstring f = e.path().filename().wstring();
+        if (!e.is_regular_file(ec) || f.size() < 13 || f.substr(f.size() - 3) != L".7z" || f[8] != L'_' || !dg(f, 0, 8)) continue;
+        wstring d = f.substr(0, 4) + L"-" + f.substr(4, 2) + L"-" + f.substr(6, 2), tm = L"00:00:00", name;
+        wstring key = f.substr(0, 8) + L"000000";
+        if (f.size() > 16 && f[15] == L'_' && dg(f, 9, 6)) {
+            tm = f.substr(9, 2) + L":" + f.substr(11, 2) + L":" + f.substr(13, 2); key = f.substr(0, 8) + f.substr(9, 6);
+            name = f.substr(16, f.size() - 19);
+        } else name = f.substr(9, f.size() - 12);
+        double mb = (double)e.file_size(ec) / 1048576.0;
+        wchar_t sz[32]; swprintf_s(sz, mb >= 1024 ? L"%.2f GB" : L"%.1f MB", mb >= 1024 ? mb / 1024 : mb);
+        rows.push_back({ key, d + L" " + tm, name, sz, f });
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.key > b.key; });
+    SendMessageW(hHist, WM_SETREDRAW, FALSE, 0);
+    ListView_DeleteAllItems(hHist);
+    int i = 0;
+    for (auto& r : rows) {
+        LVITEMW it{ LVIF_TEXT, i }; it.pszText = (LPWSTR)r.when.c_str(); ListView_InsertItem(hHist, &it);
+        ListView_SetItemText(hHist, i, 1, (LPWSTR)r.name.c_str());
+        ListView_SetItemText(hHist, i, 2, (LPWSTR)r.size.c_str());
+        ListView_SetItemText(hHist, i, 3, (LPWSTR)r.file.c_str());
+        i++;
+    }
+    SendMessageW(hHist, WM_SETREDRAW, TRUE, 0);
+}
 static void ShowPage(int p) {
-    for (int i = 0; i < 5; i++) for (HWND h : g_pg[i]) ShowWindow(h, i == p ? SW_SHOW : SW_HIDE);
+    for (int i = 0; i < 6; i++) for (HWND h : g_pg[i]) ShowWindow(h, i == p ? SW_SHOW : SW_HIDE);
     if (p == 4) StartEnvScan();
+    if (p == 5) RefreshHistory();
     if (p == 2) {   // 記錄頁：隱藏期間寫入的文字，顯示時強制重繪並捲到底
         SendMessageW(hLog, EM_SCROLLCARET, 0, 0);
         RedrawWindow(hLog, 0, 0, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW);
@@ -517,7 +551,7 @@ static void Layout() {
     int W = rc.right, H = rc.bottom;
     MoveWindow(hTab, 8, 8, W - 16, H - 16, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_LOGIN), W - 20 - 24 - 8 - 100, 8, 100, 32, TRUE);   // 登入/登出：各頁籤都可見
-    MoveWindow(GetDlgItem(hMain, IDC_AUTH), 420, 14, W - 420 - 60 - 116, 20, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_AUTH), 450, 14, W - 450 - 60 - 116, 20, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_LOGO), W - 20 - 24, 12, 24, 24, TRUE);
     int x = 20, y = 52, w = W - 40;
     MoveWindow(hList, x, y, w, H - y - 70, TRUE);
@@ -541,6 +575,11 @@ static void Layout() {
     MoveWindow(hEnv, x, y, w, H - y - 70, TRUE);
     ListView_SetColumnWidth(hEnv, 3, max(100, w - 150 - 170 - 110 - 24));
     MoveWindow(GetDlgItem(hMain, IDC_ENV_REFRESH), x, H - 56, 110, 32, TRUE);
+    // 備份記錄頁
+    MoveWindow(hHist, x, y, w, H - y - 70, TRUE);
+    ListView_SetColumnWidth(hHist, 3, max(100, w - 170 - 200 - 90 - 24));
+    MoveWindow(GetDlgItem(hMain, IDC_HIST_REFRESH), x, H - 56, 110, 32, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_HIST_OPEN), x + 118, H - 56, 130, 32, TRUE);
     // 排程頁
     MoveWindow(hSchEn, x, 60, w, 24, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_SCH_L1), x, 108, 100, 22, TRUE);  MoveWindow(hSchFreq, x + 110, 104, 140, 200, TRUE);
@@ -707,9 +746,9 @@ static void Create() {
     hTab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | TCS_BUTTONS | TCS_FIXEDWIDTH | TCS_FOCUSNEVER | WS_CLIPSIBLINGS,
                            0, 0, 0, 0, hMain, (HMENU)IDC_TAB, 0, 0);
     SetWindowSubclass(hTab, TabProc, 1, 0);
-    const wchar_t* names[] = { L"專案備份", L"設定", L"執行記錄", L"排程", L"環境需求" };
-    for (int i = 0; i < 5; i++) { TCITEMW ti{ TCIF_TEXT }; ti.pszText = (LPWSTR)names[i]; TabCtrl_InsertItem(hTab, i, &ti); }
-    TabCtrl_SetItemSize(hTab, 80, 32);   // 與按鈕同高（32）
+    const wchar_t* names[] = { L"專案備份", L"設定", L"執行記錄", L"排程", L"環境需求", L"備份記錄" };
+    for (int i = 0; i < 6; i++) { TCITEMW ti{ TCIF_TEXT }; ti.pszText = (LPWSTR)names[i]; TabCtrl_InsertItem(hTab, i, &ti); }
+    TabCtrl_SetItemSize(hTab, 72, 32);   // 與按鈕同高（32）
     Mk(L"STATIC", L"● 檢查登入狀態…", SS_RIGHT | WS_VISIBLE, IDC_AUTH);
     Mk(L"BUTTON", L"登入 GitHub", BS_OWNERDRAW | WS_TABSTOP | WS_VISIBLE, IDC_LOGIN);   // 不屬於任何分頁
     HWND logo = Mk(L"STATIC", L"", SS_ICON | WS_VISIBLE, IDC_LOGO);
@@ -749,6 +788,11 @@ static void Create() {
     { const wchar_t* hd[] = { L"項目", L"用途", L"狀態", L"版本／位置／說明" }; int wd[] = { 150, 170, 110, 400 };
       for (int i = 0; i < 4; i++) { LVCOLUMNW c{ LVCF_WIDTH | LVCF_TEXT, 0, wd[i], (LPWSTR)hd[i] }; ListView_InsertColumn(hEnv, i, &c); } }
     g_pg[4] = { hEnv, Mk(L"BUTTON", L"重新檢查", BS_OWNERDRAW | WS_TABSTOP, IDC_ENV_REFRESH) };
+    hHist = Mk(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, IDC_HIST_LIST);
+    ListView_SetExtendedListViewStyle(hHist, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+    { const wchar_t* hd[] = { L"備份時間", L"專案", L"大小", L"檔名" }; int wd[] = { 170, 200, 90, 400 };
+      for (int i = 0; i < 4; i++) { LVCOLUMNW c{ LVCF_WIDTH | LVCF_TEXT, 0, wd[i], (LPWSTR)hd[i] }; ListView_InsertColumn(hHist, i, &c); } }
+    g_pg[5] = { hHist, Mk(L"BUTTON", L"重新整理", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_REFRESH), Mk(L"BUTTON", L"開啟備份資料夾", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_OPEN) };
     hSchEn = Mk(L"BUTTON", L"啟用排程備份（備份「專案備份」頁勾選的專案）", BS_AUTOCHECKBOX | WS_TABSTOP, IDC_SCH_EN);
     hSchFreq = Mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, IDC_SCH_FREQ);
     hSchDay = Mk(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_TABSTOP | WS_VSCROLL, IDC_SCH_DAY);
@@ -823,6 +867,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
         case IDC_START: case IDC_SCH_NOW: StartBackup(false); break;
         case IDC_ENV_REFRESH: StartEnvScan(); break;
+        case IDC_HIST_REFRESH: RefreshHistory(); break;
+        case IDC_HIST_OPEN: { std::error_code ec; fs::create_directories(GetText(hOut), ec); ShellExecuteW(0, L"open", GetText(hOut).c_str(), 0, 0, SW_SHOWNORMAL); break; }
         case IDC_SCH_EN: SchChanged(); break;
         case IDC_AUTOSTART: SaveSettings(); break;
         case IDC_SCH_FREQ: case IDC_SCH_DAY: if (HIWORD(w) == CBN_SELCHANGE) SchChanged(); break;
@@ -895,7 +941,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             i++;
         }
         delete v; return 0; }
-    case WM_DONE: SetBusy(false); if (!IsWindowVisible(h)) TrayBalloon(L"備份已結束，詳見「執行記錄」。"); return 0;
+    case WM_DONE: SetBusy(false); RefreshHistory(); if (!IsWindowVisible(h)) TrayBalloon(L"備份已結束，詳見「執行記錄」。"); return 0;
     case WM_TRAY:
         if (LOWORD(l) == WM_LBUTTONDBLCLK) Restore();
         else if (LOWORD(l) == WM_RBUTTONUP) {
