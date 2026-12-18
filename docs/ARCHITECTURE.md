@@ -32,7 +32,7 @@
 2. `cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE main.cpp app.res /Fe:build\github_backup_x64.exe /link /MACHINE:X64 /SUBSYSTEM:WINDOWS ...`
    - 於 `main.cpp` 加上 `#ifndef _WIN64` 編譯期防呆，搭配 `/MACHINE:X64` 明確鎖定 64 位元（x64）目標。
    - 採用 `/MT` 靜態連結 C 執行階段，目標機器無需另裝 VC++ 可轉散發套件。
-   - 連結系統函式庫：`user32.lib`、`gdi32.lib`、`comctl32.lib`、`shell32.lib`、`ole32.lib`、`advapi32.lib`。
+   - 連結系統函式庫：`user32.lib`、`gdi32.lib`、`comctl32.lib`、`shell32.lib`、`ole32.lib`、`advapi32.lib`、`comdlg32.lib`。
    - 透過 `#pragma comment(linker, ...)` 啟用 `Microsoft.Windows.Common-Controls` 6.0.0.0。
    - 除 `Msftedit.dll`（於執行期以 `LoadLibraryW` 載入 RichEdit 控制項）外，無其他第三方 C++ 函式庫相依。
 
@@ -86,7 +86,7 @@ flowchart TD
   - `DrawItem`（L547–L576）處理 `BS_OWNERDRAW` 按鈕（色彩表 `C_BTN`），繪製圓角按鈕與按下／停用狀態。
 - **五個分頁（由 `g_pg[5]` 管理顯示切換）**：
   1. **專案備份（index 0）**：`WC_LISTVIEWW`（`LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES`，`NM_CUSTOMDRAW` 依公開狀態著色：公開紅、私人綠、內部藍）顯示「序號」「專案名稱」「公開狀態」三欄（勾選框在序號欄；名稱在 subitem 1，`CheckedNames()` 由此欄讀取；狀態在 subitem 2），搭配重新整理、全選、全不選、開始備份、停止按鈕。
-  2. **設定（index 1）**：備份資料夾（含 `SHBrowseForFolderW` 瀏覽按鈕）、`git` / `gh` / `7z` 路徑、授權有效天數（1–365）、保留備份份數（1–999）、開機自動啟動核取方塊、儲存設定、檢查環境。
+  2. **設定（index 1）**：備份資料夾（含 `SHBrowseForFolderW` 瀏覽按鈕）、`git` / `gh` / `7z` 路徑（各有「瀏覽…」按鈕，以 `GetOpenFileNameW` 選 `.exe`）、授權有效天數（1–365）、保留備份份數（1–999）、開機自動啟動核取方塊、儲存設定、檢查環境。
   3. **執行記錄（index 2）**：`RICHEDIT50W`（`Msftedit.dll`），啟用 `EM_AUTOURLDETECT` 與 `EN_LINK`，在 `WM_NOTIFY` 攔截滑鼠左鍵放開事件並用 `ShellExecuteW` 開啟 `https://` 網址；切至該頁時強制 `EM_SCROLLCARET` 與 `RedrawWindow`。
   4. **排程（index 3）**：啟用排程核取方塊、頻率（每日／每週）、星期（週一～週日）、時間（`SysDateTimePick32`，格式 `HH:mm`）、下次執行時間預覽文字、立即執行備份按鈕。
   5. **環境需求（index 4）**：4 欄 `WC_LISTVIEWW`（項目、用途、狀態、版本／位置／說明），切入該頁或點擊「重新檢查」時觸發 `StartEnvScan()`。

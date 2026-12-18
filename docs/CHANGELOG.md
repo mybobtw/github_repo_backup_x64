@@ -42,7 +42,12 @@
 - ListView 改為三欄：序號（含勾選框）、專案名稱、公開狀態。序號於 `WM_REPOS` 填入，由 1 起算。
 - 名稱欄移到 subitem 1，公開狀態移到 subitem 2；`CheckedNames()` 與 `NM_CUSTOMDRAW` 著色同步調整。名稱欄不含序號，勾選記憶與備份不受影響。
 
-### 7. 其他
+### 7. 設定頁瀏覽按鈕與頁籤版面
+
+- `git`、`gh`、`7z` 路徑各加「瀏覽…」按鈕（`IDC_BROWSE_GIT` / `_GH` / `_7Z`），以 `GetOpenFileNameW` 選 `.exe`；`build.ps1` 加連結 `comdlg32.lib`。
+- 登入狀態文字改依最後一個頁籤右緣定位（`TabCtrl_GetItemRect`），避免與 6 個頁籤重疊；視窗預設與最小寬度 840 → 900。
+
+### 8. 其他
 
 - 新增 `.gitignore` 後移除暫時腳本（`pw.ps1`、`shot*.ps1`）與對應規則。
 

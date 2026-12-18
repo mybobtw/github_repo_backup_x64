@@ -8,6 +8,7 @@
 #include <richedit.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <commdlg.h>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -29,7 +30,7 @@ enum {
     IDC_TAB = 100, IDC_LIST, IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP,
     IDC_OUT, IDC_GIT, IDC_GH, IDC_7Z, IDC_BROWSE, IDC_SAVE, IDC_LOG,
     IDC_LBL1, IDC_LBL2, IDC_LBL3, IDC_LBL4, IDC_LOGO, IDC_LOGIN, IDC_AUTH, IDC_CHECK, IDC_LBL5, IDC_DAYS,
-    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN
+    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z
 };
 std::atomic<bool> g_authOk{ false }, g_logging{ false };
 std::atomic<long long> g_authTime{ 0 };            // 授權時間（Unix 秒），存於 XML
@@ -50,7 +51,7 @@ const BtnColor C_BTN[] = {
     { IDC_REFRESH, RGB(33, 110, 200) }, { IDC_ALL, RGB(0, 150, 160) }, { IDC_NONE, RGB(110, 120, 130) },
     { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
     { IDC_HIST_REFRESH, RGB(190, 60, 70) }, { IDC_HIST_OPEN, RGB(110, 120, 130) },
-    { IDC_BROWSE, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) },
+    { IDC_BROWSE, RGB(130, 70, 170) }, { IDC_BROWSE_GIT, RGB(130, 70, 170) }, { IDC_BROWSE_GH, RGB(130, 70, 170) }, { IDC_BROWSE_7Z, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) },
 };
 
 HWND hMain, hTab, hList, hLog, hOut, hGit, hGh, h7z, hDays, hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext, hAuto, hKeep, hEnv, hHist;
@@ -551,7 +552,9 @@ static void Layout() {
     int W = rc.right, H = rc.bottom;
     MoveWindow(hTab, 8, 8, W - 16, H - 16, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_LOGIN), W - 20 - 24 - 8 - 100, 8, 100, 32, TRUE);   // 登入/登出：各頁籤都可見
-    MoveWindow(GetDlgItem(hMain, IDC_AUTH), 450, 14, W - 450 - 60 - 116, 20, TRUE);
+    RECT tr{}; TabCtrl_GetItemRect(hTab, TabCtrl_GetItemCount(hTab) - 1, &tr);
+    int ax = 8 + tr.right + 24;   // 登入狀態文字：緊接在最後一個頁籤右側，不重疊
+    MoveWindow(GetDlgItem(hMain, IDC_AUTH), ax, 14, max(60, W - ax - 60 - 116), 20, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_LOGO), W - 20 - 24, 12, 24, 24, TRUE);
     int x = 20, y = 52, w = W - 40;
     MoveWindow(hList, x, y, w, H - y - 70, TRUE);
@@ -564,10 +567,11 @@ static void Layout() {
     for (int i = 0; i < 6; i++) {
         int ry = 60 + i * 44;
         MoveWindow(GetDlgItem(hMain, rows[i].lbl), x, ry + 4, 135, 22, TRUE);
-        MoveWindow(GetDlgItem(hMain, rows[i].ed), x + 140, ry, i >= 4 ? 80 : w - 140 - (i == 0 ? 110 : 0), 26, TRUE);
+        MoveWindow(GetDlgItem(hMain, rows[i].ed), x + 140, ry, i >= 4 ? 80 : w - 140 - 110, 26, TRUE);
     }
     MoveWindow(hAuto, x, 60 + 6 * 44 + 2, w, 24, TRUE);
-    MoveWindow(GetDlgItem(hMain, IDC_BROWSE), W - 20 - 100, 60, 100, 26, TRUE);
+    { int bid[] = { IDC_BROWSE, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z };
+      for (int i = 0; i < 4; i++) MoveWindow(GetDlgItem(hMain, bid[i]), W - 20 - 100, 60 + i * 44, 100, 26, TRUE); }
     MoveWindow(GetDlgItem(hMain, IDC_SAVE), x, 60 + 7 * 44 + 10, 120, 32, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_CHECK), x + 130, 60 + 7 * 44 + 10, 120, 32, TRUE);
     MoveWindow(hLog, x, y, w, H - y - 20, TRUE);
@@ -774,7 +778,7 @@ static void Create() {
     hKeep = Mk(L"EDIT", L"", ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_KEEP, WS_EX_CLIENTEDGE);
     SendMessageW(hKeep, EM_SETLIMITTEXT, 3, 0);
     for (HWND h : { hOut, hGit, hGh, h7z, hDays, hKeep, hAuto }) g_pg[1].push_back(h);
-    g_pg[1].push_back(Mk(L"BUTTON", L"瀏覽…", BS_OWNERDRAW | WS_TABSTOP, IDC_BROWSE));
+    for (int id : { IDC_BROWSE, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z }) g_pg[1].push_back(Mk(L"BUTTON", L"瀏覽…", BS_OWNERDRAW | WS_TABSTOP, id));
     g_pg[1].push_back(Mk(L"BUTTON", L"檢查環境", BS_OWNERDRAW | WS_TABSTOP, IDC_CHECK));
     g_pg[1].push_back(Mk(L"BUTTON", L"儲存設定", BS_OWNERDRAW | WS_TABSTOP, IDC_SAVE));
     LoadLibraryW(L"Msftedit.dll");
@@ -818,7 +822,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_CREATE: hMain = h; Create(); return 0;
     case WM_SIZE: if (hTab) Layout(); return 0;
-    case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = { 840, 420 }; return 0;
+    case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = { 900, 420 }; return 0;
     case WM_DRAWITEM: DrawItem((DRAWITEMSTRUCT*)l); return TRUE;
     case WM_NOTIFY:
         if (((NMHDR*)l)->idFrom == IDC_LOG && ((NMHDR*)l)->code == EN_LINK) {   // 點擊記錄中的網址
@@ -875,6 +879,14 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case IDC_SCH_FREQ: case IDC_SCH_DAY: if (HIWORD(w) == CBN_SELCHANGE) SchChanged(); break;
         case IDC_STOP: g_stop = true; Log(L"停止中…"); break;
         case IDC_SAVE: SaveSettings(); MessageBoxW(h, L"設定已儲存。", L"提示", MB_ICONINFORMATION); break;
+        case IDC_BROWSE_GIT: case IDC_BROWSE_GH: case IDC_BROWSE_7Z: {   // 選擇執行檔
+            HWND ed = LOWORD(w) == IDC_BROWSE_GIT ? hGit : LOWORD(w) == IDC_BROWSE_GH ? hGh : h7z;
+            wchar_t p[MAX_PATH] = {}; wcsncpy_s(p, GetText(ed).c_str(), _TRUNCATE);
+            OPENFILENAMEW of{ sizeof of }; of.hwndOwner = h; of.lpstrFile = p; of.nMaxFile = MAX_PATH;
+            of.lpstrFilter = L"程式 (*.exe)\0*.exe\0所有檔案 (*.*)\0*.*\0"; of.lpstrTitle = L"選擇執行檔";
+            of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+            if (GetOpenFileNameW(&of)) SetWindowTextW(ed, p);
+            break; }
         case IDC_BROWSE: {
             wchar_t p[MAX_PATH]; BROWSEINFOW bi{}; bi.hwndOwner = h; bi.pszDisplayName = p; bi.lpszTitle = L"選擇備份資料夾";
             bi.ulFlags = BIF_NEWDIALOGSTYLE | BIF_RETURNONLYFSDIRS;
@@ -981,7 +993,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int show) {
     WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = hi; wc.lpszClassName = L"github_backup_x64";
     wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1)); wc.hCursor = LoadCursor(0, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     RegisterClassW(&wc);
-    HWND w = CreateWindowW(L"github_backup_x64", L"GitHub 專案備份工具", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 840, 580, 0, 0, hi, 0);
+    HWND w = CreateWindowW(L"github_backup_x64", L"GitHub 專案備份工具", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 900, 580, 0, 0, hi, 0);
     if (wcsstr(cmd, L"/tray") && g_schEn) TrayAdd();   // 開機自動啟動：直接縮在系統匣
     else ShowWindow(w, show);
     MSG m;
