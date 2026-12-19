@@ -21,6 +21,8 @@
 #include <ctime>
 #include <thread>
 #include <mutex>
+#include <gdiplus.h>
+#pragma comment(lib, "gdiplus.lib")
 
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
@@ -31,7 +33,7 @@ enum {
     IDC_TAB = 100, IDC_LIST, IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP,
     IDC_OUT, IDC_GIT, IDC_GH, IDC_7Z, IDC_BROWSE, IDC_SAVE, IDC_LOG,
     IDC_LBL1, IDC_LBL2, IDC_LBL3, IDC_LBL4, IDC_LOGO, IDC_LOGIN, IDC_AUTH, IDC_CHECK, IDC_LBL5, IDC_DAYS,
-    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z, IDC_SCH_SAVE, IDC_CR_L1, IDC_CR_V1, IDC_CR_L2, IDC_CR_V2, IDC_CR_L3, IDC_CR_V3, IDC_CR_PIC, IDC_VIS_SET, IDC_HIST_DEL, IDC_HIST_ALL, IDC_HIST_NONE, IDC_STOP2
+    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z, IDC_SCH_SAVE, IDC_CR_L1, IDC_CR_V1, IDC_CR_L2, IDC_CR_V2, IDC_CR_L3, IDC_CR_V3, IDC_CR_PIC, IDC_VIS_SET, IDC_HIST_DEL, IDC_HIST_ALL, IDC_HIST_NONE, IDC_STOP2, IDC_LBL7, IDC_LOGOP, IDC_BROWSE_LOGO
 };
 std::atomic<bool> g_authOk{ false }, g_logging{ false };
 std::atomic<long long> g_authTime{ 0 };            // 授權時間（Unix 秒），存於 XML
@@ -52,10 +54,10 @@ const BtnColor C_BTN[] = {
     { IDC_REFRESH, RGB(33, 110, 200) }, { IDC_ALL, RGB(0, 150, 160) }, { IDC_NONE, RGB(110, 120, 130) },
     { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) }, { IDC_STOP2, RGB(200, 50, 50) },    { IDC_VIS_SET, RGB(225, 120, 20) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
     { IDC_HIST_REFRESH, RGB(190, 60, 70) }, { IDC_HIST_OPEN, RGB(110, 120, 130) }, { IDC_HIST_DEL, RGB(170, 90, 20) }, { IDC_HIST_ALL, RGB(0, 150, 160) }, { IDC_HIST_NONE, RGB(110, 120, 130) },
-    { IDC_BROWSE, RGB(130, 70, 170) }, { IDC_BROWSE_GIT, RGB(130, 70, 170) }, { IDC_BROWSE_GH, RGB(130, 70, 170) }, { IDC_BROWSE_7Z, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) }, { IDC_SCH_SAVE, RGB(215, 120, 20) },
+    { IDC_BROWSE, RGB(130, 70, 170) }, { IDC_BROWSE_GIT, RGB(130, 70, 170) }, { IDC_BROWSE_GH, RGB(130, 70, 170) }, { IDC_BROWSE_7Z, RGB(130, 70, 170) }, { IDC_BROWSE_LOGO, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) }, { IDC_SCH_SAVE, RGB(215, 120, 20) },
 };
 
-HWND hMain, hTab, hList, hLog, hOut, hGit, hGh, h7z, hDays, hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext, hAuto, hKeep, hEnv, hHist;
+HWND hLogoP, hLogoPic, hMain, hTab, hList, hLog, hOut, hGit, hGh, h7z, hDays, hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext, hAuto, hKeep, hEnv, hHist;
 HFONT hFont, hBold;
 std::vector<wstring> g_checked;           // 上次勾選的專案（來自 XML）
 std::atomic<bool> g_run{ false }, g_stop{ false };
@@ -130,6 +132,27 @@ static std::vector<wstring> CheckedNames() {
     }
     return v;
 }
+static void Log(const wstring& s);
+// 右上角 logo：自訂圖片（GDI+，支援 png/jpg/bmp/gif/ico）縮成 24x24；空白或載入失敗＝內建圖示
+static HICON g_logoIcon = 0;
+static void ApplyLogo() {
+    if (!hLogoPic) return;
+    HICON ic = 0; wstring path = GetText(hLogoP);
+    if (!path.empty()) {
+        Gdiplus::Bitmap src(path.c_str());
+        if (src.GetLastStatus() == Gdiplus::Ok) {
+            Gdiplus::Bitmap dst(24, 24, PixelFormat32bppPARGB);
+            { Gdiplus::Graphics g(&dst); g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic); g.DrawImage(&src, 0, 0, 24, 24); }
+            dst.GetHICON(&ic);
+        }
+    }
+    bool custom = ic != 0;
+    if (!ic) ic = (HICON)LoadImageW(GetModuleHandleW(0), MAKEINTRESOURCEW(1), IMAGE_ICON, 24, 24, 0);
+    SendMessageW(hLogoPic, STM_SETICON, (WPARAM)ic, 0);
+    if (g_logoIcon) DestroyIcon(g_logoIcon);
+    g_logoIcon = custom ? ic : 0;
+    if (!path.empty() && !custom) Log(L"無法載入 logo 圖片，改用預設圖示：" + path);
+}
 static void SaveSettings() {
     if (ListView_GetItemCount(hList) > 0) g_checked = CheckedNames();
     {   // 授權天數：限制 1–365
@@ -155,6 +178,7 @@ static void SaveSettings() {
       << L"  <gitPath>" << Esc(GetText(hGit)) << L"</gitPath>\n"
       << L"  <ghPath>" << Esc(GetText(hGh)) << L"</ghPath>\n"
       << L"  <sevenZipPath>" << Esc(GetText(h7z)) << L"</sevenZipPath>\n"
+      << L"  <logoPath>" << Esc(GetText(hLogoP)) << L"</logoPath>\n"
       << L"  <authDays>" << g_authDays.load() << L"</authDays>\n"
       << L"  <keepCount>" << g_keep.load() << L"</keepCount>\n"
       << L"  <autoStart>" << (g_autoStart ? 1 : 0) << L"</autoStart>\n"
@@ -170,13 +194,14 @@ static void SaveSettings() {
     f << ToU8(o.str());
 }
 static void LoadSettings() {
+    wstring logoP;
     wstring out = L"D:\\GitHubBackup", git = L"git", gh = L"gh", z = L"C:\\Program Files\\7-Zip\\7z.exe";
     std::ifstream f(g_ini, std::ios::binary);
     if (f) {
         std::stringstream ss; ss << f.rdbuf();
         wstring x = FromU8(ss.str());
         auto g = [&](const wchar_t* t, wstring& d) { wstring v = Tag(x, t); if (!v.empty()) d = v; };
-        g(L"outputDir", out); g(L"gitPath", git); g(L"ghPath", gh); g(L"sevenZipPath", z);
+        g(L"outputDir", out); g(L"gitPath", git); g(L"ghPath", gh); g(L"sevenZipPath", z); g(L"logoPath", logoP);
         { wstring k = Tag(x, L"keepCount"); int n = _wtoi(k.c_str()); g_keep = n < 1 ? 7 : n > 999 ? 999 : n; }
         { wstring d = Tag(x, L"authDays"); int n = _wtoi(d.c_str()); g_authDays = n < 1 ? 7 : n > 365 ? 365 : n; }
         {
@@ -203,6 +228,7 @@ static void LoadSettings() {
     SetWindowTextW(hDays, std::to_wstring(g_authDays.load()).c_str());
     SetWindowTextW(hKeep, std::to_wstring(g_keep.load()).c_str());
     SetWindowTextW(hGh, gh.c_str());   SetWindowTextW(h7z, z.c_str());
+    SetWindowTextW(hLogoP, logoP.c_str()); ApplyLogo();
 }
 
 // ---------- 外部程式 ----------
@@ -773,17 +799,18 @@ static void Layout() {
     int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP, IDC_VIS_SET };
     for (int i = 0; i < 6; i++) MoveWindow(GetDlgItem(hMain, ids[i]), x + i * (bw + 8), by, bw, 32, TRUE);
     // 設定頁
-    struct { int lbl, ed; } rows[] = { { IDC_LBL1, IDC_OUT }, { IDC_LBL2, IDC_GIT }, { IDC_LBL3, IDC_GH }, { IDC_LBL4, IDC_7Z }, { IDC_LBL5, IDC_DAYS }, { IDC_LBL6, IDC_KEEP } };
-    for (int i = 0; i < 6; i++) {
+    struct { int lbl, ed; } rows[] = { { IDC_LBL1, IDC_OUT }, { IDC_LBL2, IDC_GIT }, { IDC_LBL3, IDC_GH }, { IDC_LBL4, IDC_7Z }, { IDC_LBL5, IDC_DAYS }, { IDC_LBL6, IDC_KEEP }, { IDC_LBL7, IDC_LOGOP } };
+    for (int i = 0; i < 7; i++) {
         int ry = 60 + i * 44;
         MoveWindow(GetDlgItem(hMain, rows[i].lbl), x, ry + 4, 135, 22, TRUE);
-        MoveWindow(GetDlgItem(hMain, rows[i].ed), x + 140, ry, i >= 4 ? 80 : w - 140 - 110, 26, TRUE);
+        MoveWindow(GetDlgItem(hMain, rows[i].ed), x + 140, ry, i == 4 || i == 5 ? 80 : w - 140 - 110, 26, TRUE);
     }
-    MoveWindow(hAuto, x, 60 + 6 * 44 + 2, w, 24, TRUE);
+    MoveWindow(hAuto, x, 60 + 7 * 44 + 2, w, 24, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_BROWSE_LOGO), W - 20 - 100, 60 + 6 * 44, 100, 26, TRUE);
     { int bid[] = { IDC_BROWSE, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z };
       for (int i = 0; i < 4; i++) MoveWindow(GetDlgItem(hMain, bid[i]), W - 20 - 100, 60 + i * 44, 100, 26, TRUE); }
-    MoveWindow(GetDlgItem(hMain, IDC_SAVE), x, 60 + 7 * 44 + 10, 120, 32, TRUE);
-    MoveWindow(GetDlgItem(hMain, IDC_CHECK), x + 130, 60 + 7 * 44 + 10, 120, 32, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_SAVE), x, 60 + 8 * 44 + 10, 120, 32, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_CHECK), x + 130, 60 + 8 * 44 + 10, 120, 32, TRUE);
     MoveWindow(hLog, x, y, w, H - y - 70, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_STOP2), x, H - 56, 120, 32, TRUE);   // 執行記錄頁的「停止備份」
     // 環境需求頁
@@ -976,6 +1003,7 @@ static LRESULT CALLBACK TabProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DW
 }
 
 static void Create() {
+    { static ULONG_PTR gt; Gdiplus::GdiplusStartupInput gi; Gdiplus::GdiplusStartup(&gt, &gi, 0); }
     INITCOMMONCONTROLSEX ic{ sizeof ic, ICC_WIN95_CLASSES | ICC_DATE_CLASSES | ICC_LINK_CLASS }; InitCommonControlsEx(&ic);
     hFont = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft JhengHei UI");
     hBold = CreateFontW(-16, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft JhengHei UI");
@@ -987,8 +1015,8 @@ static void Create() {
     TabCtrl_SetItemSize(hTab, 80, 34);   // 與按鈕同高（32）
     Mk(L"STATIC", L"● 檢查登入狀態…", SS_RIGHT | WS_VISIBLE, IDC_AUTH);
     Mk(L"BUTTON", L"登入 GitHub", BS_OWNERDRAW | WS_TABSTOP | WS_VISIBLE, IDC_LOGIN);   // 不屬於任何分頁
-    HWND logo = Mk(L"STATIC", L"", SS_ICON | WS_VISIBLE, IDC_LOGO);
-    SendMessageW(logo, STM_SETICON, (WPARAM)LoadImageW(GetModuleHandleW(0), MAKEINTRESOURCEW(1), IMAGE_ICON, 24, 24, 0), 0);
+    hLogoPic = Mk(L"STATIC", L"", SS_ICON | WS_VISIBLE, IDC_LOGO);
+    SendMessageW(hLogoPic, STM_SETICON, (WPARAM)LoadImageW(GetModuleHandleW(0), MAKEINTRESOURCEW(1), IMAGE_ICON, 24, 24, 0), 0);
     hList = Mk(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, IDC_LIST);
     ListView_SetExtendedListViewStyle(hList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
     LVCOLUMNW c0{ LVCF_WIDTH | LVCF_TEXT, 0, 80, (LPWSTR)L"序號" }; ListView_InsertColumn(hList, 0, &c0);   // 勾選框在此欄
@@ -999,7 +1027,7 @@ static void Create() {
     const struct { int id; const wchar_t* t; } bt[] = { { IDC_REFRESH, L"重新整理" }, { IDC_ALL, L"全選" }, { IDC_NONE, L"全不選" },
                                                           { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" }, { IDC_VIS_SET, L"設定" } };
     for (auto& b : bt) g_pg[0].push_back(Mk(L"BUTTON", b.t, BS_OWNERDRAW | WS_TABSTOP, b.id));
-    const struct { int id; const wchar_t* t; } lb[] = { { IDC_LBL1, L"備份資料夾" }, { IDC_LBL2, L"git 路徑" }, { IDC_LBL3, L"gh 路徑" }, { IDC_LBL4, L"7z 路徑" }, { IDC_LBL5, L"授權有效天數" }, { IDC_LBL6, L"保留備份份數" } };
+    const struct { int id; const wchar_t* t; } lb[] = { { IDC_LBL1, L"備份資料夾" }, { IDC_LBL2, L"git 路徑" }, { IDC_LBL3, L"gh 路徑" }, { IDC_LBL4, L"7z 路徑" }, { IDC_LBL5, L"授權有效天數" }, { IDC_LBL6, L"保留備份份數" }, { IDC_LBL7, L"自訂 Logo" } };
     for (auto& l : lb) g_pg[1].push_back(Mk(L"STATIC", l.t, 0, l.id));
     hOut = Mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_OUT, WS_EX_CLIENTEDGE);
     hGit = Mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_GIT, WS_EX_CLIENTEDGE);
@@ -1010,6 +1038,8 @@ static void Create() {
     hAuto = Mk(L"BUTTON", L"開機時自動啟動（縮在系統匣待命，需啟用排程）", BS_AUTOCHECKBOX | WS_TABSTOP, IDC_AUTOSTART);
     hKeep = Mk(L"EDIT", L"", ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, IDC_KEEP, WS_EX_CLIENTEDGE);
     SendMessageW(hKeep, EM_SETLIMITTEXT, 3, 0);
+    hLogoP = Mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_LOGOP, WS_EX_CLIENTEDGE);
+    g_pg[1].push_back(hLogoP); g_pg[1].push_back(Mk(L"BUTTON", L"瀏覽…", BS_OWNERDRAW | WS_TABSTOP, IDC_BROWSE_LOGO));
     for (HWND h : { hOut, hGit, hGh, h7z, hDays, hKeep, hAuto }) g_pg[1].push_back(h);
     for (int id : { IDC_BROWSE, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z }) g_pg[1].push_back(Mk(L"BUTTON", L"瀏覽…", BS_OWNERDRAW | WS_TABSTOP, id));
     g_pg[1].push_back(Mk(L"BUTTON", L"檢查環境", BS_OWNERDRAW | WS_TABSTOP, IDC_CHECK));
@@ -1204,7 +1234,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             for (auto& c : g_checked) for (auto& t : todo) if (c == t.name) c = t.newName;
             std::thread(ApplyJobs, GetText(hGh), todo).detach(); break; }
         case IDC_STOP: case IDC_STOP2: g_stop = true; Log(L"停止中…"); break;
-        case IDC_SAVE: case IDC_SCH_SAVE: SaveSettings(); MessageBoxW(h, L"設定已儲存。", L"提示", MB_ICONINFORMATION); break;
+        case IDC_SAVE: case IDC_SCH_SAVE: ApplyLogo(); SaveSettings(); MessageBoxW(h, L"設定已儲存。", L"提示", MB_ICONINFORMATION); break;
         case IDC_BROWSE_GIT: case IDC_BROWSE_GH: case IDC_BROWSE_7Z: {   // 選擇執行檔
             HWND ed = LOWORD(w) == IDC_BROWSE_GIT ? hGit : LOWORD(w) == IDC_BROWSE_GH ? hGh : h7z;
             wchar_t p[MAX_PATH] = {}; wcsncpy_s(p, GetText(ed).c_str(), _TRUNCATE);
@@ -1212,6 +1242,13 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             of.lpstrFilter = L"程式 (*.exe)\0*.exe\0所有檔案 (*.*)\0*.*\0"; of.lpstrTitle = L"選擇執行檔";
             of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
             if (GetOpenFileNameW(&of)) SetWindowTextW(ed, p);
+            break; }
+        case IDC_BROWSE_LOGO: {   // 選擇 logo 圖片
+            wchar_t p[MAX_PATH] = {}; wcsncpy_s(p, GetText(hLogoP).c_str(), _TRUNCATE);
+            OPENFILENAMEW of{ sizeof of }; of.hwndOwner = h; of.lpstrFile = p; of.nMaxFile = MAX_PATH;
+            of.lpstrFilter = L"圖片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico)\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico\0所有檔案 (*.*)\0*.*\0"; of.lpstrTitle = L"選擇 Logo 圖片";
+            of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+            if (GetOpenFileNameW(&of)) { SetWindowTextW(hLogoP, p); ApplyLogo(); SaveSettings(); }
             break; }
         case IDC_BROWSE: {
             wchar_t p[MAX_PATH]; BROWSEINFOW bi{}; bi.hwndOwner = h; bi.pszDisplayName = p; bi.lpszTitle = L"選擇備份資料夾";
