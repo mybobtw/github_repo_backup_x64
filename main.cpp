@@ -31,7 +31,7 @@ enum {
     IDC_TAB = 100, IDC_LIST, IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP,
     IDC_OUT, IDC_GIT, IDC_GH, IDC_7Z, IDC_BROWSE, IDC_SAVE, IDC_LOG,
     IDC_LBL1, IDC_LBL2, IDC_LBL3, IDC_LBL4, IDC_LOGO, IDC_LOGIN, IDC_AUTH, IDC_CHECK, IDC_LBL5, IDC_DAYS,
-    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z, IDC_SCH_SAVE, IDC_CR_L1, IDC_CR_V1, IDC_CR_L2, IDC_CR_V2, IDC_CR_L3, IDC_CR_V3, IDC_CR_PIC, IDC_VIS_SET, IDC_HIST_DEL, IDC_HIST_ALL, IDC_HIST_NONE
+    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z, IDC_SCH_SAVE, IDC_CR_L1, IDC_CR_V1, IDC_CR_L2, IDC_CR_V2, IDC_CR_L3, IDC_CR_V3, IDC_CR_PIC, IDC_VIS_SET, IDC_HIST_DEL, IDC_HIST_ALL, IDC_HIST_NONE, IDC_STOP2
 };
 std::atomic<bool> g_authOk{ false }, g_logging{ false };
 std::atomic<long long> g_authTime{ 0 };            // 授權時間（Unix 秒），存於 XML
@@ -50,7 +50,7 @@ const COLORREF C_TAB[7] = { RGB(33, 110, 200), RGB(40, 150, 80), RGB(215, 120, 2
 struct BtnColor { int id; COLORREF c; };
 const BtnColor C_BTN[] = {
     { IDC_REFRESH, RGB(33, 110, 200) }, { IDC_ALL, RGB(0, 150, 160) }, { IDC_NONE, RGB(110, 120, 130) },
-    { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) },    { IDC_VIS_SET, RGB(225, 120, 20) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
+    { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) }, { IDC_STOP2, RGB(200, 50, 50) },    { IDC_VIS_SET, RGB(225, 120, 20) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
     { IDC_HIST_REFRESH, RGB(190, 60, 70) }, { IDC_HIST_OPEN, RGB(110, 120, 130) }, { IDC_HIST_DEL, RGB(170, 90, 20) }, { IDC_HIST_ALL, RGB(0, 150, 160) }, { IDC_HIST_NONE, RGB(110, 120, 130) },
     { IDC_BROWSE, RGB(130, 70, 170) }, { IDC_BROWSE_GIT, RGB(130, 70, 170) }, { IDC_BROWSE_GH, RGB(130, 70, 170) }, { IDC_BROWSE_7Z, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) }, { IDC_SCH_SAVE, RGB(215, 120, 20) },
 };
@@ -784,7 +784,8 @@ static void Layout() {
       for (int i = 0; i < 4; i++) MoveWindow(GetDlgItem(hMain, bid[i]), W - 20 - 100, 60 + i * 44, 100, 26, TRUE); }
     MoveWindow(GetDlgItem(hMain, IDC_SAVE), x, 60 + 7 * 44 + 10, 120, 32, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_CHECK), x + 130, 60 + 7 * 44 + 10, 120, 32, TRUE);
-    MoveWindow(hLog, x, y, w, H - y - 20, TRUE);
+    MoveWindow(hLog, x, y, w, H - y - 70, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_STOP2), x, H - 56, 120, 32, TRUE);   // 執行記錄頁的「停止備份」
     // 環境需求頁
     MoveWindow(hEnv, x, y, w, H - y - 70, TRUE);
     ListView_SetColumnWidth(hEnv, 3, max(100, w - 150 - 170 - 110 - 24));
@@ -827,6 +828,7 @@ static void SetBusy(bool b) {
     EnableWindow(GetDlgItem(hMain, IDC_REFRESH), !b);
     EnableWindow(GetDlgItem(hMain, IDC_VIS_SET), !b);
     EnableWindow(GetDlgItem(hMain, IDC_STOP), b);
+    EnableWindow(GetDlgItem(hMain, IDC_STOP2), b);
 }
 static void Fill(HDC dc, RECT r, COLORREF c) { HBRUSH b = CreateSolidBrush(c); FillRect(dc, &r, b); DeleteObject(b); }
 static COLORREF Dark(COLORREF c, int k) { return RGB(max(0, GetRValue(c) - k), max(0, GetGValue(c) - k), max(0, GetBValue(c) - k)); }
@@ -1018,7 +1020,7 @@ static void Create() {
     SendMessageW(hLog, EM_SETEVENTMASK, 0, ENM_LINK);
     SendMessageW(hLog, EM_SETBKGNDCOLOR, 0, RGB(255, 255, 255));
     { CHARFORMAT2W cf{}; cf.cbSize = sizeof cf; cf.dwMask = CFM_COLOR; cf.crTextColor = RGB(0, 0, 0); SendMessageW(hLog, EM_SETCHARFORMAT, SCF_DEFAULT, (LPARAM)&cf); }
-    g_pg[2] = { hLog };
+    g_pg[2] = { hLog, Mk(L"BUTTON", L"停止備份", BS_OWNERDRAW | WS_TABSTOP, IDC_STOP2) };
     hEnv = Mk(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, IDC_ENV_LIST);
     ListView_SetExtendedListViewStyle(hEnv, LVS_EX_FULLROWSELECT);
     { const wchar_t* hd[] = { L"項目", L"用途", L"狀態", L"版本／位置／說明" }; int wd[] = { 150, 170, 110, 400 };
@@ -1201,7 +1203,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             g_checked = CheckedNames();   // 重新載入後保留勾選（改名者換成新名稱）
             for (auto& c : g_checked) for (auto& t : todo) if (c == t.name) c = t.newName;
             std::thread(ApplyJobs, GetText(hGh), todo).detach(); break; }
-        case IDC_STOP: g_stop = true; Log(L"停止中…"); break;
+        case IDC_STOP: case IDC_STOP2: g_stop = true; Log(L"停止中…"); break;
         case IDC_SAVE: case IDC_SCH_SAVE: SaveSettings(); MessageBoxW(h, L"設定已儲存。", L"提示", MB_ICONINFORMATION); break;
         case IDC_BROWSE_GIT: case IDC_BROWSE_GH: case IDC_BROWSE_7Z: {   // 選擇執行檔
             HWND ed = LOWORD(w) == IDC_BROWSE_GIT ? hGit : LOWORD(w) == IDC_BROWSE_GH ? hGh : h7z;
