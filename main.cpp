@@ -20,6 +20,7 @@
 #include <atomic>
 #include <ctime>
 #include <thread>
+#include <mutex>
 
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
@@ -206,6 +207,9 @@ static void LoadSettings() {
 
 // ---------- 外部程式 ----------
 // timeoutMs>0：逾時終止；abortOnStop：g_stop 時終止。回傳 -2 = 逾時、-3 = 已停止。
+// 多帳號：t_tok 非空時，該執行緒啟動的 gh/git 子程序以 GH_TOKEN 環境變數指定帳號（不動全域 active account）
+static thread_local wstring t_tok;
+struct TokGuard { TokGuard(const wstring& t) { t_tok = t; } ~TokGuard() { t_tok.clear(); } };
 static int Run(const wstring& cmd, std::string* out, DWORD timeoutMs = 120000, bool abortOnStop = false) {
     SECURITY_ATTRIBUTES sa{ sizeof sa, 0, TRUE };
     HANDLE r, w;
@@ -217,7 +221,19 @@ static int Run(const wstring& cmd, std::string* out, DWORD timeoutMs = 120000, b
     si.wShowWindow = SW_HIDE; si.hStdOutput = w; si.hStdError = w; si.hStdInput = nul;
     PROCESS_INFORMATION pi{};
     wstring c = cmd;
-    BOOL ok = CreateProcessW(0, c.data(), 0, 0, TRUE, CREATE_NO_WINDOW, 0, 0, &si, &pi);
+    std::vector<wchar_t> env; DWORD flags = CREATE_NO_WINDOW;
+    if (!t_tok.empty()) {
+        flags |= CREATE_UNICODE_ENVIRONMENT;
+        if (wchar_t* e = GetEnvironmentStringsW()) {
+            for (wchar_t* q = e; *q; q += wcslen(q) + 1) {
+                if (_wcsnicmp(q, L"GH_TOKEN=", 9) == 0 || _wcsnicmp(q, L"GITHUB_TOKEN=", 13) == 0) continue;
+                env.insert(env.end(), q, q + wcslen(q) + 1);
+            }
+            FreeEnvironmentStringsW(e);
+        }
+        wstring tk = L"GH_TOKEN=" + t_tok; env.insert(env.end(), tk.begin(), tk.end()); env.push_back(0); env.push_back(0);
+    }
+    BOOL ok = CreateProcessW(0, c.data(), 0, 0, TRUE, flags, env.empty() ? 0 : env.data(), 0, &si, &pi);
     CloseHandle(w); if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
     if (!ok) { CloseHandle(r); if (out) *out = "無法啟動程式（路徑錯誤？）"; return -1; }
     char buf[4096]; DWORD n, avail;
@@ -239,27 +255,53 @@ static int Run(const wstring& cmd, std::string* out, DWORD timeoutMs = 120000, b
 static void Log(const wstring& s) { PostMessageW(hMain, WM_LOG, 0, (LPARAM)new wstring(s)); }
 static wstring Q(const wstring& s) { return L"\"" + s + L"\""; }
 
+// 已登入帳號清單（多帳號）
+static std::mutex g_acM; static std::vector<wstring> g_accts;
+static std::vector<wstring> Accts() { std::lock_guard<std::mutex> l(g_acM); return g_accts; }
+static wstring OwnerOf(const wstring& full) { return full.substr(0, full.find(L'/')); }
+// 取得某帳號的 token（空字串＝失敗）
+static wstring AcctToken(const wstring& gh, const wstring& a) {
+    std::string o; if (Run(Q(gh) + L" auth token -h github.com -u " + Q(a), &o, 30000)) return L"";
+    wstring t = FromU8(o); while (!t.empty() && iswspace(t.back())) t.pop_back(); while (!t.empty() && iswspace(t.front())) t.erase(0, 1);
+    return t;
+}
+// 專案的擁有者（owner）即所屬帳號；找不到對應帳號則回傳空（沿用目前 active 帳號）
+static wstring TokForRepo(const wstring& gh, const wstring& full) {
+    wstring o = OwnerOf(full);
+    for (auto& a : Accts()) if (_wcsicmp(a.c_str(), o.c_str()) == 0) return AcctToken(gh, a);
+    return L"";
+}
+
 static void CheckAuth(wstring gh) {
     std::string o;
-    int rc = Run(Q(gh) + L" auth status -h github.com", &o);
+    Run(Q(gh) + L" auth status -h github.com", &o);
     wstring w = FromU8(o), msg;
-    g_authOk = (rc == 0);
+    std::vector<wstring> accts;   // 解析 "Logged in to github.com account NAME (...)"
+    { std::wistringstream is(w); wstring ln;
+      while (std::getline(is, ln)) {
+          if (ln.find(L"Logged in to") == wstring::npos) continue;
+          size_t a = ln.find(L"account "); if (a == wstring::npos) continue;
+          wstring u = ln.substr(a + 8, ln.find_first_of(L" \r\n", a + 8) - a - 8);
+          if (!u.empty()) accts.push_back(u);
+      } }
+    { std::lock_guard<std::mutex> l(g_acM); g_accts = accts; }
+    bool any = !accts.empty();
+    g_authOk = any;
     long long now = (long long)time(0);
-    if (rc == 0 && g_authTime != 0 && now - g_authTime > Ttl()) {   // 授權超過 7 天：強制登出
-        std::string lo;
-        Run(Q(gh) + L" auth logout -h github.com", &lo);
+    if (any && g_authTime != 0 && now - g_authTime > Ttl()) {   // 授權超過設定天數：強制登出全部帳號
+        for (auto& a : accts) { std::string lo; Run(Q(gh) + L" auth logout -h github.com -u " + Q(a), &lo); }
+        { std::lock_guard<std::mutex> l(g_acM); g_accts.clear(); }
         g_authOk = false; g_authTime = 0;
         PostMessageW(hMain, WM_SAVE, 0, 0);
         Log(L"授權已逾期（超過設定天數），已自動登出，請重新登入");
         PostMessageW(hMain, WM_AUTH, 0, (LPARAM)new wstring(L"● 授權已逾期，請重新登入"));
         return;
     }
-    if (rc == 0 && g_authTime == 0) { g_authTime = now; PostMessageW(hMain, WM_SAVE, 0, 0); }   // 既有登入：從現在起算
-    if (rc != 0 && g_authTime != 0) { g_authTime = 0; PostMessageW(hMain, WM_SAVE, 0, 0); }
-    if (rc == 0) {
-        size_t a = w.find(L"account ");
-        wstring u = a == wstring::npos ? L"" : w.substr(a + 8, w.find_first_of(L" \r\n", a + 8) - a - 8);
-        msg = L"● 已登入 GitHub：" + u;
+    if (any && g_authTime == 0) { g_authTime = now; PostMessageW(hMain, WM_SAVE, 0, 0); }   // 既有登入：從現在起算
+    if (!any && g_authTime != 0) { g_authTime = 0; PostMessageW(hMain, WM_SAVE, 0, 0); }
+    if (any) {
+        wstring u; for (size_t k = 0; k < accts.size(); k++) u += (k ? L"、" : L"") + accts[k];
+        msg = (accts.size() > 1 ? L"● 已登入：" : L"● 已登入 GitHub：") + u;
     } else msg = L"● 未登入（請按「登入 GitHub」）";
     PostMessageW(hMain, WM_AUTH, 0, (LPARAM)new wstring(msg));
 }
@@ -381,23 +423,31 @@ static void EnvScan(wstring gh, wstring git, wstring z, wstring out) {
 static void StartEnvScan() { std::thread(EnvScan, GetText(hGh), GetText(hGit), GetText(h7z), GetText(hOut)).detach(); }
 
 static void ListRepos(wstring gh) {
-    std::string out;
-    int rc = Run(Q(gh) + L" repo list --limit 1000 --json nameWithOwner,visibility --jq \".[]|[.nameWithOwner,.visibility]|@tsv\"", &out);
-    if (rc != 0) { Log(L"取得專案失敗（請先執行 gh auth login）：" + FromU8(out)); PostMessageW(hMain, WM_REPOS, 0, 0); return; }
-    auto* v = new std::vector<wstring>;
-    std::istringstream is(out); std::string line;
-    while (std::getline(is, line)) {
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-        if (line.empty()) continue;
-        wstring w = FromU8(line);
-        size_t t = w.find(L'\t');
-        wstring vis = t == wstring::npos ? L"" : w.substr(t + 1);
-        wstring name = w.substr(0, t);
-        for (auto& ch : vis) ch = (wchar_t)towlower(ch);
-        vis = vis == L"public" ? L"公開" : vis == L"private" ? L"私人" : vis == L"internal" ? L"內部" : vis;
-        v->push_back(name + L"\t" + vis);
+    auto accts = Accts();
+    if (accts.empty()) accts.push_back(L"");   // 無帳號資訊：沿用 gh 目前帳號（會得到未登入錯誤）
+    auto* v = new std::vector<wstring>; int okAcc = 0;
+    for (auto& a : accts) {
+        wstring tok = a.empty() ? L"" : AcctToken(gh, a);
+        if (!a.empty() && tok.empty()) { Log(L"取得帳號 " + a + L" 的授權失敗，略過"); continue; }
+        std::string out; int rc;
+        { TokGuard g(tok); rc = Run(Q(gh) + L" repo list --limit 1000 --json nameWithOwner,visibility --jq \".[]|[.nameWithOwner,.visibility]|@tsv\"", &out); }
+        if (rc != 0) { Log(L"取得專案失敗" + (a.empty() ? L"（請先執行 gh auth login）" : L"（帳號 " + a + L"）") + L"：" + FromU8(out)); continue; }
+        okAcc++;
+        std::istringstream is(out); std::string line;
+        while (std::getline(is, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+            if (line.empty()) continue;
+            wstring w = FromU8(line);
+            size_t t = w.find(L'\t');
+            wstring vis = t == wstring::npos ? L"" : w.substr(t + 1);
+            wstring name = w.substr(0, t);
+            for (auto& ch : vis) ch = (wchar_t)towlower(ch);
+            vis = vis == L"public" ? L"公開" : vis == L"private" ? L"私人" : vis == L"internal" ? L"內部" : vis;
+            v->push_back(name + L"\t" + vis);
+        }
     }
-    Log(L"已取得 " + std::to_wstring(v->size()) + L" 個專案");
+    if (!okAcc) { delete v; PostMessageW(hMain, WM_REPOS, 0, 0); return; }
+    Log(L"已取得 " + std::to_wstring(v->size()) + L" 個專案（" + std::to_wstring(okAcc) + L" 個帳號）");
     PostMessageW(hMain, WM_REPOS, 0, (LPARAM)v);
 }
 
@@ -437,14 +487,15 @@ static void Login(wstring gh) {
     Log(L"登入成功"); g_authTime = (long long)time(0); PostMessageW(hMain, WM_SAVE, 0, 0); CheckAuth(gh); ListRepos(gh);
 }
 
-static void Logout(wstring gh) {
+static void Logout(wstring gh, wstring acct) {
     std::string o;
-    int rc = Run(Q(gh) + L" auth logout -h github.com", &o);
+    int rc = Run(Q(gh) + L" auth logout -h github.com -u " + Q(acct), &o);
     if (rc) { Log(L"登出失敗：" + FromU8(o)); return; }
     g_authTime = 0; PostMessageW(hMain, WM_SAVE, 0, 0);
-    Log(L"已登出 GitHub");
-    PostMessageW(hMain, WM_REPOS, 0, (LPARAM)new std::vector<wstring>);   // 清空專案清單
+    Log(L"已登出 GitHub 帳號：" + acct);
     CheckAuth(gh);
+    if (g_authOk) { g_authTime = (long long)time(0); ListRepos(gh); }   // 還有其他帳號：重新載入清單
+    else PostMessageW(hMain, WM_REPOS, 0, (LPARAM) new std::vector<wstring>);   // 清空專案清單
 }
 
 // 只保留最新 keep 份「YYYYMMDD_HHMMSS_name.7z」（含舊格式 YYYYMMDD_name.7z）；檔名需完全吻合，不會動到其他檔案
@@ -481,7 +532,7 @@ static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstri
         Log(L"▶ " + full + L"：複製中…");
         fs::remove_all(tmp, ec); fs::remove(arc, ec);
         std::string o;
-        int rc = Run(Q(gh) + L" repo clone " + Q(full) + L" " + Q(tmp + L"\\" + name), &o, 3600000, true);
+        int rc; { TokGuard g(TokForRepo(gh, full)); rc = Run(Q(gh) + L" repo clone " + Q(full) + L" " + Q(tmp + L"\\" + name), &o, 3600000, true); }
         if (rc == -3) { Log(L"已停止"); fs::remove_all(tmp, ec); break; }
         if (rc == -2) o = "逾時（60 分鐘）";
         if (rc) { Log(L"✘ 複製失敗：" + FromU8(o)); fs::remove_all(tmp, ec); fail++; tally(); continue; }
@@ -512,6 +563,7 @@ struct RepoJob { wstring name, newName, vis; };   // vis 為空＝不變更公�
 static void ApplyJobs(wstring gh, std::vector<RepoJob> todo) {
     for (auto& t : todo) {
         std::string o; wstring cur = t.name;
+        TokGuard g(TokForRepo(gh, cur));
         if (!t.vis.empty()) {
             Log(L"▶ " + cur + L"：變更為「" + t.vis + L"」…");
             int rc = Run(Q(gh) + L" repo edit " + Q(cur) + L" --visibility " + (t.vis == L"公開" ? L"public" : L"private") + L" --accept-visibility-change-consequences", &o);
@@ -1078,9 +1130,17 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case IDC_CHECK: CheckEnv(true); break;
         case IDC_LOGIN:
             if (g_run) { MessageBoxW(h, L"備份進行中，無法登出。", L"提示", MB_ICONINFORMATION); break; }
-            if (g_authOk) {
-                if (MessageBoxW(h, L"確定要登出 GitHub？登出後需重新授權才能備份。", L"登出", MB_YESNO | MB_ICONQUESTION) == IDYES)
-                    std::thread(Logout, GetText(hGh)).detach();
+            if (g_logging) break;
+            if (g_authOk) {   // 帳號管理：新增帳號／登出指定帳號
+                auto ac = Accts();
+                HMENU pm = CreatePopupMenu(); AppendMenuW(pm, MF_STRING, 1, L"新增帳號…");
+                for (size_t k = 0; k < ac.size(); k++) AppendMenuW(pm, MF_STRING, 100 + (UINT)k, (L"登出 " + ac[k]).c_str());
+                RECT br; GetWindowRect(GetDlgItem(h, IDC_LOGIN), &br);
+                int c = TrackPopupMenu(pm, TPM_RETURNCMD | TPM_RIGHTBUTTON, br.left, br.bottom, 0, h, 0); DestroyMenu(pm);
+                if (c >= 100 && (size_t)(c - 100) < ac.size()) {
+                    if (MessageBoxW(h, (L"確定要登出帳號 " + ac[c - 100] + L"？登出後需重新授權才能備份該帳號的專案。").c_str(), L"登出", MB_YESNO | MB_ICONQUESTION) == IDYES)
+                        std::thread(Logout, GetText(hGh), ac[c - 100]).detach();
+                } else if (c == 1) { if (CheckEnv(false)) std::thread(Login, GetText(hGh)).detach(); }
                 break;
             }
             if (!CheckEnv(false)) break; std::thread(Login, GetText(hGh)).detach(); break;
@@ -1165,7 +1225,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             SortRepos();   // 沿用目前排序
         }
         return 0; }
-    case WM_AUTH: { auto* s = (wstring*)l; SetWindowTextW(GetDlgItem(h, IDC_LOGIN), g_authOk ? L"登出 GitHub" : L"登入 GitHub");
+    case WM_AUTH: { auto* s = (wstring*)l; SetWindowTextW(GetDlgItem(h, IDC_LOGIN), g_authOk ? L"帳號管理" : L"登入 GitHub");
             if (!g_logging) SetWindowTextW(GetDlgItem(h, IDC_AUTH), s->c_str()); delete s; return 0; }
     case WM_CTLCOLORSTATIC:
         if ((HWND)l == GetDlgItem(h, IDC_AUTH)) {

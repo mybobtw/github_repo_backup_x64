@@ -158,3 +158,10 @@
 
 ## 24. 專案清單「開啟網頁」欄
 - 專案名稱與公開狀態之間新增「開啟網頁」欄（藍色文字），點該格以預設瀏覽器開啟 `https://github.com/<owner>/<repo>`（用原名稱，待套用的改名不影響）。該欄不可排序。
+
+## 25. 多 GitHub 帳號
+- 可同時登入多個帳號：右上角按鈕登入後變「帳號管理」，選單可「新增帳號…」（`gh auth login`，在瀏覽器授權）或「登出 <帳號>」（`gh auth logout -u`）。狀態列列出全部帳號。
+- 帳號由 `gh auth status` 解析；專案清單逐帳號以 `gh repo list` 取得後合併（專案全名 `owner/repo` 的 owner 即所屬帳號）。
+- 每次 `gh` 呼叫以 `gh auth token -u <帳號>` 取得 token，經 `GH_TOKEN` 環境變數只傳給該子程序（`Run()` 的 `t_tok`／`TokGuard`），不更動 `gh` 全域 active account。備份（`gh repo clone`）、改名、公開狀態變更都依專案 owner 選帳號。
+- 授權有效天數仍是單一時間戳：逾期時全部帳號一併登出；新增帳號會重算起點。
+- 限制：兩個帳號若有同名專案，備份檔名（`YYYYMMDD_HHMMSS_專案名.7z`）會相同，保留份數也會混算。
