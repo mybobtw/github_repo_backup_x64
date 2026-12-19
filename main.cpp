@@ -557,6 +557,36 @@ static void BeginEdit(int i) {
     SetFocus(g_ed); SendMessageW(g_ed, EM_SETSEL, 0, -1);
 }
 
+// 專案清單排序（專案名稱／公開狀態）；連同待套用值與勾選狀態一起重排，序號重新編號
+static int g_rCol = -1; static bool g_rAsc = true;
+static void SortRepos() {
+    if (g_ed) EditDone(true);
+    size_t n = g_nameNew.size(); if (g_rCol < 1 || n < 2 || (size_t)ListView_GetItemCount(hList) != n) return;
+    std::vector<size_t> ix(n); for (size_t i = 0; i < n; i++) ix[i] = i;
+    std::vector<bool> ck(n); for (size_t i = 0; i < n; i++) ck[i] = ListView_GetCheckState(hList, (int)i) != 0;
+    auto rank = [&](size_t i) { const wstring& v = g_visNew[i]; return v == L"公開" ? 0 : v == L"私人" ? 1 : 2; };
+    std::stable_sort(ix.begin(), ix.end(), [&](size_t a, size_t b) {
+        if (g_rCol == 2) { int d = rank(a) - rank(b); if (d) return g_rAsc ? d < 0 : d > 0; return _wcsicmp(g_nameNew[a].c_str(), g_nameNew[b].c_str()) < 0; }
+        int d = _wcsicmp(g_nameNew[a].c_str(), g_nameNew[b].c_str()); return g_rAsc ? d < 0 : d > 0; });
+    std::vector<wstring> no = g_nameOrig, nn = g_nameNew, vo = g_visOrig, vn = g_visNew; std::vector<bool> c2 = ck;
+    for (size_t i = 0; i < n; i++) { g_nameOrig[i] = no[ix[i]]; g_nameNew[i] = nn[ix[i]]; g_visOrig[i] = vo[ix[i]]; g_visNew[i] = vn[ix[i]]; ck[i] = c2[ix[i]]; }
+    SendMessageW(hList, WM_SETREDRAW, FALSE, 0);
+    for (size_t i = 0; i < n; i++) {
+        wstring no2 = std::to_wstring(i + 1), cell = VisCell(i);
+        ListView_SetItemText(hList, (int)i, 0, (LPWSTR)no2.c_str());
+        ListView_SetItemText(hList, (int)i, 1, (LPWSTR)g_nameNew[i].c_str());
+        ListView_SetItemText(hList, (int)i, 2, (LPWSTR)cell.c_str());
+        ListView_SetCheckState(hList, (int)i, ck[i]);
+    }
+    HWND hd = ListView_GetHeader(hList);
+    for (int c = 0; c < 3; c++) {
+        HDITEMW hi{ HDI_FORMAT }; Header_GetItem(hd, c, &hi);
+        hi.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN); if (c == g_rCol) hi.fmt |= g_rAsc ? HDF_SORTUP : HDF_SORTDOWN;
+        Header_SetItem(hd, c, &hi);
+    }
+    SendMessageW(hList, WM_SETREDRAW, TRUE, 0); InvalidateRect(hList, 0, TRUE);
+}
+
 // ---------- UI ----------
 static HWND Mk(const wchar_t* cls, const wchar_t* txt, DWORD st, int id, DWORD ex = 0) {
     return CreateWindowExW(ex, cls, txt, WS_CHILD | st, 0, 0, 0, 0, hMain, (HMENU)(INT_PTR)id, 0, 0);
@@ -1007,6 +1037,11 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (c == g_hCol) g_hAsc = !g_hAsc; else { g_hCol = c; g_hAsc = (c != 0); }
             FillHistory(); return 0;
         }
+        if (((NMHDR*)l)->idFrom == IDC_LIST && ((NMHDR*)l)->code == LVN_COLUMNCLICK) {   // 點標題排序，再點一次反向
+            int c = ((NMLISTVIEW*)l)->iSubItem; if (c < 1) return 0;
+            if (c == g_rCol) g_rAsc = !g_rAsc; else { g_rCol = c; g_rAsc = true; }
+            SortRepos(); return 0;
+        }
         if (((NMHDR*)l)->idFrom == IDC_LIST && ((NMHDR*)l)->code == NM_DBLCLK) {   // 雙擊專案名稱 → 就地編輯
             auto* ia = (NMITEMACTIVATE*)l;
             LVHITTESTINFO hti{}; hti.pt = ia->ptAction;
@@ -1122,6 +1157,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 i++;
             }
             delete v;
+            SortRepos();   // 沿用目前排序
         }
         return 0; }
     case WM_AUTH: { auto* s = (wstring*)l; SetWindowTextW(GetDlgItem(h, IDC_LOGIN), g_authOk ? L"登出 GitHub" : L"登入 GitHub");
