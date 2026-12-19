@@ -77,8 +77,7 @@
 
 ### 13. 版權頁新增 GitHub 連結與標籤對齊
 
-- 新增「GitHub：」列，連結 `https://github.com/mybobtw/github_repo_backup_x64`（`SysLink`，`IDC_CR_V3`）。順序為作者、GitHub、授權說明。
-- 「GitHub：」比其他標籤窄，由 `CrLabelGithub()` 在字母間插入 U+200A 細空白補到與「授權說明：」同寬，三個標籤的冒號與左緣皆對齊。
+- 版權頁版面改為：作者、授權說明（兩行）、專案網址（`https://github.com/mybobtw`）；標籤與內容間距 14px。移除 `CrLabelGithub()`（細空白對齊）。
 
 ### 14. 其他
 
