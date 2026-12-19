@@ -10,9 +10,10 @@
 
 | 檔案 / 目錄 | 用途說明 |
 | --- | --- |
-| `main.cpp` | 核心程式（909 行），涵蓋 Win32 UI、XML 設定、外部程式呼叫、備份與排程邏輯 |
+| `main.cpp` | 核心程式（1203 行），涵蓋 Win32 UI、XML 設定、外部程式呼叫、備份與排程邏輯 |
 | `build.ps1` | MSVC 建置腳本，編譯 `app.rc` 與 `main.cpp` 產出獨立執行檔 |
-| `app.rc` | 資源腳本，嵌入圖示資源 `1 ICON "github-one.ico"` 與 `VERSIONINFO` 版本資源（引入由 `build.ps1` 產生的 `version.h`） |
+| `app.rc` | 資源腳本，嵌入圖示資源 `1 ICON "github-one.ico"`、logo 點陣圖 `2 BITMAP "bob-logo.bmp"` 與 `VERSIONINFO` 版本資源（引入由 `build.ps1` 產生的 `version.h`） |
+| `bob-logo.bmp` | 版權頁 bob.tw logo（220x220，背景已轉為視窗底色 RGB 240,240,240），由 `app.rc` 以 `2 BITMAP` 內嵌；原圖 `Bob.tw-logo.webp` 不在倉庫內 |
 | `github-one.ico` / `github-one_github-one.svg` | 應用程式圖示與原始向量圖 |
 | `build\github_repo_backup_x64.exe` | 建置產出的執行檔（列於 `.gitignore`） |
 | `github_repo_backup_x64.xml` | 執行期設定檔，儲存路徑、保留份數、排程與已勾選專案（列於 `.gitignore`） |
