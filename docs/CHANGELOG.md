@@ -147,3 +147,6 @@
 ## 21. 備份記錄依專案著色
 - 欄位標題「專案」改為「專案名稱」。
 - 不同專案名稱以不同底色顯示（7 色循環，依名稱 A→Z 編號，`NM_CUSTOMDRAW`），同專案的多份備份同色，相鄰專案不同色。
+
+## 22. 版權頁 logo
+- 版權頁右下角加入 bob.tw logo（來源 `Bob.tw-logo.webp`，縮成 220x220 的 `bob-logo.bmp`，由 `app.rc` 以 `BITMAP` 資源內嵌，`STATIC`＋`SS_BITMAP` 顯示，`IDC_CR_PIC`）。不需外部圖檔或額外解碼元件（Win32 不內建 WebP，故預先轉 BMP）。

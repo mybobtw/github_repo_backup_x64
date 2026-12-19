@@ -91,7 +91,7 @@ flowchart TD
   4. **排程（index 3）**：啟用排程核取方塊、頻率（每日／每週）、星期（週一～週日）、時間（`SysDateTimePick32`，格式 `HH:mm`）、下次執行時間預覽文字、立即執行備份按鈕。
   5. **環境需求（index 4）**：4 欄 `WC_LISTVIEWW`（項目、用途、狀態、版本／位置／說明），切入該頁或點擊「重新檢查」時觸發 `StartEnvScan()`。
   6. **備份記錄（index 5）**：`WC_LISTVIEWW`（`LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES`，可多選）列出備份資料夾內的 `.7z`。`RefreshHistory()` 掃描目錄後交給 `FillHistory()` 排序並填入，於切頁、手動重新整理與 `WM_DONE` 時呼叫。預設排序為「專案名稱 A→Z、備份時間舊到新」；`LVN_COLUMNCLICK` 點標題切換主排序與升降（標題顯示 `HDF_SORTUP/DOWN` 箭頭），同值時仍依專案名稱、時間。`NM_CUSTOMDRAW` 依專案名稱以 7 色循環著底色。按鈕：重新整理、全選、全不選、開啟備份資料夾、刪除所選（亦可按 Delete 鍵）；`DeleteHistory()` 確認後以 `SHFileOperationW`（`FOF_ALLOWUNDO`）將已勾選檔案移到資源回收筒。
-  7. **版權（index 6）**：三列：「作　　者：嘸用」、「授權說明：」（`SysLink`，兩行，連到 `https://web.ija.one`）、「專案網址：」（`SysLink` 連到 `https://github.com/mybobtw`）；連結使用 `ICC_LINK_CLASS`，`NM_CLICK` / `NM_RETURN` → `ShellExecuteW`。標籤欄寬以 `GetTextExtentPoint32W` 量測，內容欄左移 14px 留間距。頁籤寬度 72 → 64 以容納 7 個頁籤。
+  7. **版權（index 6）**：三列：「作　　者：嘸用」、「授權說明：」（`SysLink`，兩行，連到 `https://web.ija.one`）、「專案網址：」（`SysLink` 連到 `https://github.com/mybobtw`）；右下角顯示 bob.tw logo（`bob-logo.bmp`，`app.rc` 內嵌 `BITMAP` 資源 id 2，`IDC_CR_PIC`）；連結使用 `ICC_LINK_CLASS`，`NM_CLICK` / `NM_RETURN` → `ShellExecuteW`。標籤欄寬以 `GetTextExtentPoint32W` 量測，內容欄左移 14px 留間距。頁籤寬度 72 → 64 以容納 7 個頁籤。
 - **全域頂部列**：不屬於任何分頁，常駐顯示認證狀態 `IDC_AUTH`、桃紅色 `登入 GitHub` / `登出 GitHub` 按鈕（`IDC_LOGIN`）與 Logo 圖示（`IDC_LOGO`）。
 
 ### 4.3 XML 設定讀寫（L74–L202）
