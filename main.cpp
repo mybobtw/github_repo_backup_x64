@@ -301,7 +301,7 @@ static void CheckAuth(wstring gh) {
     if (!any && g_authTime != 0) { g_authTime = 0; PostMessageW(hMain, WM_SAVE, 0, 0); }
     if (any) {
         wstring u; for (size_t k = 0; k < accts.size(); k++) u += (k ? L"、" : L"") + accts[k];
-        msg = (accts.size() > 1 ? L"● 已登入：" : L"● 已登入 GitHub：") + u;
+        msg = (accts.size() > 1 ? L"● " : L"● 已登入 GitHub：") + u;
     } else msg = L"● 未登入（請按「登入 GitHub」）";
     PostMessageW(hMain, WM_AUTH, 0, (LPARAM)new wstring(msg));
 }
@@ -746,8 +746,8 @@ static void Layout() {
     MoveWindow(hTab, 8, 8, W - 16, H - 16, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_LOGIN), W - 20 - 24 - 8 - 100, 8, 100, 32, TRUE);   // 登入/登出：各頁籤都可見
     RECT tr{}; TabCtrl_GetItemRect(hTab, TabCtrl_GetItemCount(hTab) - 1, &tr);
-    int ax = 8 + tr.right + 24;   // 登入狀態文字：緊接在最後一個頁籤右側，不重疊
-    MoveWindow(GetDlgItem(hMain, IDC_AUTH), ax, 14, max(60, W - ax - 60 - 116), 20, TRUE);
+    int ax = 8 + tr.right + 12;   // 登入狀態文字：緊接在最後一個頁籤右側，不重疊
+    MoveWindow(GetDlgItem(hMain, IDC_AUTH), ax, 14, max(60, W - ax - 158), 20, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_LOGO), W - 20 - 24, 12, 24, 24, TRUE);
     int x = 20, y = 52, w = W - 40;
     MoveWindow(hList, x, y, w, H - y - 70, TRUE);
@@ -1071,8 +1071,16 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             case CDDS_PREPAINT: return CDRF_NOTIFYITEMDRAW;
             case CDDS_ITEMPREPAINT: return CDRF_NOTIFYSUBITEMDRAW;
             case CDDS_ITEMPREPAINT | CDDS_SUBITEM:
+                if (cd->iSubItem < 3 && (size_t)cd->nmcd.dwItemSpec < g_nameOrig.size()) {   // 多帳號：依所屬帳號著色
+                    auto ac = Accts();
+                    if (ac.size() > 1) {
+                        static const COLORREF bk[4] = { RGB(226, 238, 255), RGB(255, 238, 220), RGB(238, 230, 252), RGB(224, 245, 236) };
+                        static const COLORREF fg[4] = { RGB(20, 60, 140), RGB(150, 70, 0), RGB(90, 40, 140), RGB(10, 100, 70) };
+                        for (size_t k = 0; k < ac.size(); k++) if (_wcsicmp(ac[k].c_str(), OwnerOf(g_nameOrig[cd->nmcd.dwItemSpec]).c_str()) == 0) { cd->clrTextBk = bk[k % 4]; cd->clrText = fg[k % 4]; break; }
+                    }
+                }
                 if (cd->iSubItem == 1 && (size_t)cd->nmcd.dwItemSpec < g_nameNew.size() && g_nameNew[cd->nmcd.dwItemSpec] != g_nameOrig[cd->nmcd.dwItemSpec]) { cd->clrTextBk = RGB(255, 236, 170); cd->clrText = RGB(140, 80, 0); }
-                if (cd->iSubItem == 2) { cd->clrText = RGB(0, 90, 200); }   // 開啟網頁連結色
+                if (cd->iSubItem == 2) { cd->clrText = RGB(0, 70, 200); }   // 開啟網頁連結色
                 if (cd->iSubItem == 3 && (size_t)cd->nmcd.dwItemSpec < g_visNew.size()) {
                     size_t i = cd->nmcd.dwItemSpec; const wstring& v = g_visNew[i];
                     if (g_visNew[i] != g_visOrig[i]) { cd->clrTextBk = RGB(255, 236, 170); cd->clrText = RGB(140, 80, 0); }   // 待套用
