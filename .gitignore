@@ -5,3 +5,5 @@
 *.xml
 .claude/
 version.h
+
+logs/

@@ -252,7 +252,20 @@ static int Run(const wstring& cmd, std::string* out, DWORD timeoutMs = 120000, b
     CloseHandle(pi.hProcess); CloseHandle(pi.hThread); CloseHandle(r);
     return abortRc ? abortRc : (int)code;
 }
-static void Log(const wstring& s) { PostMessageW(hMain, WM_LOG, 0, (LPARAM)new wstring(s)); }
+// 記錄：顯示於「執行記錄」頁，同時追加寫入 <程式資料夾>\logs\YYYYMMDD.log（UTF-8，每行加時間）
+static void LogToFile(const wstring& s) {
+    static std::mutex m; std::lock_guard<std::mutex> lk(m);
+    wchar_t exe[MAX_PATH]; GetModuleFileNameW(0, exe, MAX_PATH);
+    fs::path dir = fs::path(exe).parent_path() / L"logs"; std::error_code ec; fs::create_directories(dir, ec);
+    SYSTEMTIME t; GetLocalTime(&t); wchar_t fn[32], ts[32];
+    swprintf_s(fn, L"%04d%02d%02d.log", t.wYear, t.wMonth, t.wDay); swprintf_s(ts, L"[%02d:%02d:%02d] ", t.wHour, t.wMinute, t.wSecond);
+    std::ofstream f(dir / fn, std::ios::app | std::ios::binary); if (!f) return;
+    wstring body = s; while (!body.empty() && (body.back() == L'\n' || body.back() == L'\r')) body.pop_back();
+    wstring all = ts + body + L"\r\n";
+    int n = WideCharToMultiByte(CP_UTF8, 0, all.c_str(), (int)all.size(), 0, 0, 0, 0); std::string u(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, all.c_str(), (int)all.size(), u.data(), n, 0, 0); f.write(u.data(), u.size());
+}
+static void Log(const wstring& s) { LogToFile(s); PostMessageW(hMain, WM_LOG, 0, (LPARAM)new wstring(s)); }
 static wstring Q(const wstring& s) { return L"\"" + s + L"\""; }
 
 // 已登入帳號清單（多帳號）
@@ -731,13 +744,17 @@ static void RefreshHistory() {
     }
     FillHistory();
 }
+static void Layout();
 static void ShowPage(int p) {
     for (int i = 0; i < 7; i++) for (HWND h : g_pg[i]) ShowWindow(h, i == p ? SW_SHOW : SW_HIDE);
     if (p == 4) StartEnvScan();
     if (p == 5) RefreshHistory();
     if (p == 2) {   // 記錄頁：隱藏期間寫入的文字，顯示時強制重繪並捲到底
+        Layout();   // 隱藏期間的尺寸變更：顯示後再套用一次
+        UpdateWindow(hTab);   // 先讓分頁控制項完成待處理的重繪，避免之後蓋掉記錄框
         SendMessageW(hLog, EM_SCROLLCARET, 0, 0);
         RedrawWindow(hLog, 0, 0, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW);
+        PostMessageW(hMain, WM_APP + 20, 0, 0);   // 稍後再補一次重繪
     }
 }
 static void Layout() {
@@ -864,6 +881,7 @@ static bool StartBackup(bool sched) {
     SaveSettings(); g_stop = false; SetBusy(true);
     if (sched) Log(L"⏰ 排程啟動備份");
     else { TabCtrl_SetCurSel(hTab, 2); ShowPage(2); }
+    Log(L"開始備份：共 " + std::to_wstring(sel.size()) + L" 個專案 → " + GetText(hOut));   // 立即顯示
     std::thread(Backup, sel, GetText(hOut), GetText(hGh), GetText(h7z)).detach();
     return true;
 }
@@ -1200,6 +1218,9 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break; }
         }
         return 0;
+    case WM_APP + 20:   // 記錄框首次顯示常不繪製：重新隱藏再顯示一次即正常
+        if (TabCtrl_GetCurSel(hTab) == 2) { ShowWindow(hLog, SW_HIDE); ShowWindow(hLog, SW_SHOW); }
+        RedrawWindow(hLog, 0, 0, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW); return 0;
     case WM_LOG: {
         auto* s = (wstring*)l;
         int n = GetWindowTextLengthW(hLog);
