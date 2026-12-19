@@ -564,7 +564,7 @@ static HWND Mk(const wchar_t* cls, const wchar_t* txt, DWORD st, int id, DWORD e
 static std::vector<HWND> g_pg[7];
 // 備份記錄頁：掃描備份資料夾內的 .7z，由新到舊列出（格式 YYYYMMDD_HHMMSS_名稱.7z，或舊格式 YYYYMMDD_名稱.7z）
 struct HistRow { wstring key, when, name, size, file; double mb; };
-static std::vector<HistRow> g_hist; static int g_hCol = 0; static bool g_hAsc = false;   // 預設：備份時間，新到舊
+static std::vector<HistRow> g_hist; static int g_hCol = 1; static bool g_hAsc = true;   // 預設：專案名稱 → 備份時間（舊到新）
 static std::vector<wstring> HistChecked() {
     std::vector<wstring> v;
     for (int i = 0, n = ListView_GetItemCount(hHist); i < n; i++) if (ListView_GetCheckState(hHist, i)) { wchar_t f[512] = {}; ListView_GetItemText(hHist, i, 3, f, 512); v.push_back(f); }
@@ -572,14 +572,19 @@ static std::vector<wstring> HistChecked() {
 }
 static void FillHistory() {
     auto keep = HistChecked();
-    auto cmp = [](const HistRow& a, const HistRow& b) {
+    // 主排序依所點欄位（可升降），同值時固定依「專案名稱 → 備份時間（舊到新）」
+    auto c3 = [](int x) { return x < 0 ? -1 : x > 0 ? 1 : 0; };
+    std::stable_sort(g_hist.begin(), g_hist.end(), [&](const HistRow& a, const HistRow& b) {
+        int d = 0;
         switch (g_hCol) {
-        case 1: return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0;
-        case 2: return a.mb < b.mb;
-        case 3: return _wcsicmp(a.file.c_str(), b.file.c_str()) < 0;
-        default: return a.key < b.key; }
-    };
-    std::stable_sort(g_hist.begin(), g_hist.end(), [&](const HistRow& a, const HistRow& b) { return g_hAsc ? cmp(a, b) : cmp(b, a); });
+        case 1: d = c3(_wcsicmp(a.name.c_str(), b.name.c_str())); break;
+        case 2: d = a.mb < b.mb ? -1 : a.mb > b.mb ? 1 : 0; break;
+        case 3: d = c3(_wcsicmp(a.file.c_str(), b.file.c_str())); break;
+        default: d = c3(a.key.compare(b.key)); }
+        if (d) return g_hAsc ? d < 0 : d > 0;
+        d = c3(_wcsicmp(a.name.c_str(), b.name.c_str())); if (d) return d < 0;
+        return a.key < b.key;
+    });
     SendMessageW(hHist, WM_SETREDRAW, FALSE, 0);
     ListView_DeleteAllItems(hHist);
     int i = 0;
