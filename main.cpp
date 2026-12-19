@@ -563,9 +563,37 @@ static HWND Mk(const wchar_t* cls, const wchar_t* txt, DWORD st, int id, DWORD e
 }
 static std::vector<HWND> g_pg[7];
 // 備份記錄頁：掃描備份資料夾內的 .7z，由新到舊列出（格式 YYYYMMDD_HHMMSS_名稱.7z，或舊格式 YYYYMMDD_名稱.7z）
+struct HistRow { wstring key, when, name, size, file; double mb; };
+static std::vector<HistRow> g_hist; static int g_hCol = 0; static bool g_hAsc = false;   // 預設：備份時間，新到舊
+static void FillHistory() {
+    auto cmp = [](const HistRow& a, const HistRow& b) {
+        switch (g_hCol) {
+        case 1: return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0;
+        case 2: return a.mb < b.mb;
+        case 3: return _wcsicmp(a.file.c_str(), b.file.c_str()) < 0;
+        default: return a.key < b.key; }
+    };
+    std::stable_sort(g_hist.begin(), g_hist.end(), [&](const HistRow& a, const HistRow& b) { return g_hAsc ? cmp(a, b) : cmp(b, a); });
+    SendMessageW(hHist, WM_SETREDRAW, FALSE, 0);
+    ListView_DeleteAllItems(hHist);
+    int i = 0;
+    for (auto& r : g_hist) {
+        LVITEMW it{ LVIF_TEXT, i }; it.pszText = (LPWSTR)r.when.c_str(); ListView_InsertItem(hHist, &it);
+        ListView_SetItemText(hHist, i, 1, (LPWSTR)r.name.c_str());
+        ListView_SetItemText(hHist, i, 2, (LPWSTR)r.size.c_str());
+        ListView_SetItemText(hHist, i, 3, (LPWSTR)r.file.c_str());
+        i++;
+    }
+    HWND hd = ListView_GetHeader(hHist);
+    for (int c = 0; c < 4; c++) {   // 標題顯示排序箭頭
+        HDITEMW hi{ HDI_FORMAT }; Header_GetItem(hd, c, &hi);
+        hi.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN); if (c == g_hCol) hi.fmt |= g_hAsc ? HDF_SORTUP : HDF_SORTDOWN;
+        Header_SetItem(hd, c, &hi);
+    }
+    SendMessageW(hHist, WM_SETREDRAW, TRUE, 0);
+}
 static void RefreshHistory() {
-    struct Row { wstring key, when, name, size, file; };
-    std::vector<Row> rows;
+    g_hist.clear();
     std::error_code ec;
     auto dg = [](const wstring& f, size_t from, size_t n) { for (size_t i = from; i < from + n; i++) if (!iswdigit(f[i])) return false; return true; };
     for (auto& e : fs::directory_iterator(GetText(hOut), ec)) {
@@ -579,20 +607,9 @@ static void RefreshHistory() {
         } else name = f.substr(9, f.size() - 12);
         double mb = (double)e.file_size(ec) / 1048576.0;
         wchar_t sz[32]; swprintf_s(sz, mb >= 1024 ? L"%.2f GB" : L"%.1f MB", mb >= 1024 ? mb / 1024 : mb);
-        rows.push_back({ key, d + L" " + tm, name, sz, f });
+        g_hist.push_back({ key, d + L" " + tm, name, sz, f, mb });
     }
-    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.key > b.key; });
-    SendMessageW(hHist, WM_SETREDRAW, FALSE, 0);
-    ListView_DeleteAllItems(hHist);
-    int i = 0;
-    for (auto& r : rows) {
-        LVITEMW it{ LVIF_TEXT, i }; it.pszText = (LPWSTR)r.when.c_str(); ListView_InsertItem(hHist, &it);
-        ListView_SetItemText(hHist, i, 1, (LPWSTR)r.name.c_str());
-        ListView_SetItemText(hHist, i, 2, (LPWSTR)r.size.c_str());
-        ListView_SetItemText(hHist, i, 3, (LPWSTR)r.file.c_str());
-        i++;
-    }
-    SendMessageW(hHist, WM_SETREDRAW, TRUE, 0);
+    FillHistory();
 }
 static void ShowPage(int p) {
     for (int i = 0; i < 7; i++) for (HWND h : g_pg[i]) ShowWindow(h, i == p ? SW_SHOW : SW_HIDE);
@@ -927,6 +944,11 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 return CDRF_NEWFONT;
             }
             return CDRF_DODEFAULT;
+        }
+        if (((NMHDR*)l)->idFrom == IDC_HIST_LIST && ((NMHDR*)l)->code == LVN_COLUMNCLICK) {   // 點欄位標題排序，再點一次反向
+            int c = ((NMLISTVIEW*)l)->iSubItem;
+            if (c == g_hCol) g_hAsc = !g_hAsc; else { g_hCol = c; g_hAsc = (c != 0); }
+            FillHistory(); return 0;
         }
         if (((NMHDR*)l)->idFrom == IDC_LIST && ((NMHDR*)l)->code == NM_DBLCLK) {   // 雙擊專案名稱 → 就地編輯
             auto* ia = (NMITEMACTIVATE*)l;
