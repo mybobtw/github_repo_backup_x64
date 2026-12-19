@@ -566,7 +566,7 @@ static void SortRepos() {
     std::vector<bool> ck(n); for (size_t i = 0; i < n; i++) ck[i] = ListView_GetCheckState(hList, (int)i) != 0;
     auto rank = [&](size_t i) { const wstring& v = g_visNew[i]; return v == L"公開" ? 0 : v == L"私人" ? 1 : 2; };
     std::stable_sort(ix.begin(), ix.end(), [&](size_t a, size_t b) {
-        if (g_rCol == 2) { int d = rank(a) - rank(b); if (d) return g_rAsc ? d < 0 : d > 0; return _wcsicmp(g_nameNew[a].c_str(), g_nameNew[b].c_str()) < 0; }
+        if (g_rCol == 3) { int d = rank(a) - rank(b); if (d) return g_rAsc ? d < 0 : d > 0; return _wcsicmp(g_nameNew[a].c_str(), g_nameNew[b].c_str()) < 0; }
         int d = _wcsicmp(g_nameNew[a].c_str(), g_nameNew[b].c_str()); return g_rAsc ? d < 0 : d > 0; });
     std::vector<wstring> no = g_nameOrig, nn = g_nameNew, vo = g_visOrig, vn = g_visNew; std::vector<bool> c2 = ck;
     for (size_t i = 0; i < n; i++) { g_nameOrig[i] = no[ix[i]]; g_nameNew[i] = nn[ix[i]]; g_visOrig[i] = vo[ix[i]]; g_visNew[i] = vn[ix[i]]; ck[i] = c2[ix[i]]; }
@@ -575,11 +575,12 @@ static void SortRepos() {
         wstring no2 = std::to_wstring(i + 1), cell = VisCell(i);
         ListView_SetItemText(hList, (int)i, 0, (LPWSTR)no2.c_str());
         ListView_SetItemText(hList, (int)i, 1, (LPWSTR)g_nameNew[i].c_str());
-        ListView_SetItemText(hList, (int)i, 2, (LPWSTR)cell.c_str());
+        ListView_SetItemText(hList, (int)i, 2, (LPWSTR)L"開啟網頁");
+        ListView_SetItemText(hList, (int)i, 3, (LPWSTR)cell.c_str());
         ListView_SetCheckState(hList, (int)i, ck[i]);
     }
     HWND hd = ListView_GetHeader(hList);
-    for (int c = 0; c < 3; c++) {
+    for (int c = 0; c < 4; c++) {
         HDITEMW hi{ HDI_FORMAT }; Header_GetItem(hd, c, &hi);
         hi.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN); if (c == g_rCol) hi.fmt |= g_rAsc ? HDF_SORTUP : HDF_SORTDOWN;
         Header_SetItem(hd, c, &hi);
@@ -698,7 +699,7 @@ static void Layout() {
     MoveWindow(GetDlgItem(hMain, IDC_LOGO), W - 20 - 24, 12, 24, 24, TRUE);
     int x = 20, y = 52, w = W - 40;
     MoveWindow(hList, x, y, w, H - y - 70, TRUE);
-    ListView_SetColumnWidth(hList, 0, 80); ListView_SetColumnWidth(hList, 2, 190); ListView_SetColumnWidth(hList, 1, max(100, w - 80 - 190 - 24));
+    ListView_SetColumnWidth(hList, 0, 80); ListView_SetColumnWidth(hList, 2, 160); ListView_SetColumnWidth(hList, 3, 190); ListView_SetColumnWidth(hList, 1, max(100, w - 80 - 160 - 190 - 24));
     int by = H - 56, bw = 96;
     int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP, IDC_VIS_SET };
     for (int i = 0; i < 6; i++) MoveWindow(GetDlgItem(hMain, ids[i]), x + i * (bw + 8), by, bw, 32, TRUE);
@@ -919,8 +920,9 @@ static void Create() {
     hList = Mk(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, IDC_LIST);
     ListView_SetExtendedListViewStyle(hList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
     LVCOLUMNW c0{ LVCF_WIDTH | LVCF_TEXT, 0, 80, (LPWSTR)L"序號" }; ListView_InsertColumn(hList, 0, &c0);   // 勾選框在此欄
-    LVCOLUMNW c1{ LVCF_WIDTH | LVCF_TEXT, 0, 500, (LPWSTR)L"專案名稱（雙擊改名）" }; ListView_InsertColumn(hList, 1, &c1);
-    LVCOLUMNW c2{ LVCF_WIDTH | LVCF_TEXT, 0, 110, (LPWSTR)L"公開狀態（勾選＝公開）" }; ListView_InsertColumn(hList, 2, &c2);
+    LVCOLUMNW c1{ LVCF_WIDTH | LVCF_TEXT, 0, 430, (LPWSTR)L"專案名稱（雙擊改名）" }; ListView_InsertColumn(hList, 1, &c1);
+    LVCOLUMNW c2{ LVCF_WIDTH | LVCF_TEXT, 0, 230, (LPWSTR)L"開啟網頁" }; ListView_InsertColumn(hList, 2, &c2);
+    LVCOLUMNW c3{ LVCF_WIDTH | LVCF_TEXT, 0, 200, (LPWSTR)L"公開狀態（勾選＝公開）" }; ListView_InsertColumn(hList, 3, &c3);
     g_pg[0] = { hList };
     const struct { int id; const wchar_t* t; } bt[] = { { IDC_REFRESH, L"重新整理" }, { IDC_ALL, L"全選" }, { IDC_NONE, L"全不選" },
                                                           { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" }, { IDC_VIS_SET, L"設定" } };
@@ -1018,7 +1020,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             case CDDS_ITEMPREPAINT: return CDRF_NOTIFYSUBITEMDRAW;
             case CDDS_ITEMPREPAINT | CDDS_SUBITEM:
                 if (cd->iSubItem == 1 && (size_t)cd->nmcd.dwItemSpec < g_nameNew.size() && g_nameNew[cd->nmcd.dwItemSpec] != g_nameOrig[cd->nmcd.dwItemSpec]) { cd->clrTextBk = RGB(255, 236, 170); cd->clrText = RGB(140, 80, 0); }
-                if (cd->iSubItem == 2 && (size_t)cd->nmcd.dwItemSpec < g_visNew.size()) {
+                if (cd->iSubItem == 2) { cd->clrText = RGB(0, 90, 200); }   // 開啟網頁連結色
+                if (cd->iSubItem == 3 && (size_t)cd->nmcd.dwItemSpec < g_visNew.size()) {
                     size_t i = cd->nmcd.dwItemSpec; const wstring& v = g_visNew[i];
                     if (g_visNew[i] != g_visOrig[i]) { cd->clrTextBk = RGB(255, 236, 170); cd->clrText = RGB(140, 80, 0); }   // 待套用
                     else if (v == L"公開") { cd->clrTextBk = RGB(255, 222, 222); cd->clrText = RGB(180, 0, 0); }
@@ -1038,7 +1041,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             FillHistory(); return 0;
         }
         if (((NMHDR*)l)->idFrom == IDC_LIST && ((NMHDR*)l)->code == LVN_COLUMNCLICK) {   // 點標題排序，再點一次反向
-            int c = ((NMLISTVIEW*)l)->iSubItem; if (c < 1) return 0;
+            int c = ((NMLISTVIEW*)l)->iSubItem; if (c < 1 || c == 2) return 0;
             if (c == g_rCol) g_rAsc = !g_rAsc; else { g_rCol = c; g_rAsc = true; }
             SortRepos(); return 0;
         }
@@ -1052,12 +1055,14 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (((NMHDR*)l)->idFrom == IDC_LIST && ((NMHDR*)l)->code == NM_CLICK) {   // 點「公開狀態」欄 → 切換勾選（按「設定」才生效）
             auto* ia = (NMITEMACTIVATE*)l;
             LVHITTESTINFO hti{}; hti.pt = ia->ptAction;
-            if (ListView_SubItemHitTest(hList, &hti) < 0 || hti.iSubItem != 2 || hti.iItem < 0 || (size_t)hti.iItem >= g_visNew.size()) return 0;
+            if (ListView_SubItemHitTest(hList, &hti) < 0 || hti.iItem < 0 || (size_t)hti.iItem >= g_visNew.size()) return 0;
+            if (hti.iSubItem == 2) { wstring u = L"https://github.com/" + g_nameOrig[hti.iItem]; ShellExecuteW(0, L"open", u.c_str(), 0, 0, SW_SHOWNORMAL); return 0; }   // 開啟網頁
+            if (hti.iSubItem != 3) return 0;
             if (g_run) { MessageBoxW(h, L"備份進行中，請稍後再變更。", L"提示", MB_ICONINFORMATION); return 0; }
             wstring& v = g_visNew[hti.iItem];
             if (v != L"公開" && v != L"私人") return 0;   // 「內部」不可切換
             v = v == L"公開" ? L"私人" : L"公開";
-            wstring t = VisCell(hti.iItem); ListView_SetItemText(hList, hti.iItem, 2, (LPWSTR)t.c_str());
+            wstring t = VisCell(hti.iItem); ListView_SetItemText(hList, hti.iItem, 3, (LPWSTR)t.c_str());
             return 0;
         }
         if ((((NMHDR*)l)->idFrom == IDC_CR_V2 || ((NMHDR*)l)->idFrom == IDC_CR_V3) && (((NMHDR*)l)->code == NM_CLICK || ((NMHDR*)l)->code == NM_RETURN)) {   // 版權頁網址
@@ -1152,7 +1157,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 ListView_InsertItem(hList, &it);
                 ListView_SetItemText(hList, i, 1, (LPWSTR)r.c_str());
                 g_visOrig.push_back(vis); g_visNew = g_visOrig; g_nameOrig.push_back(r); g_nameNew = g_nameOrig;
-                wstring cell = VisCell(i); ListView_SetItemText(hList, i, 2, (LPWSTR)cell.c_str());
+                wstring cell = VisCell(i); ListView_SetItemText(hList, i, 2, (LPWSTR)L"開啟網頁"); ListView_SetItemText(hList, i, 3, (LPWSTR)cell.c_str());
                 for (auto& c : g_checked) if (c == r) { ListView_SetCheckState(hList, i, TRUE); break; }
                 i++;
             }
