@@ -1250,7 +1250,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             SetClipboardData(CF_UNICODETEXT, g); CloseClipboard();
         }
         g_authOk = false;
-        SetWindowTextW(GetDlgItem(h, IDC_AUTH), (L"● 輸入代碼：" + *c + L"（已複製）").c_str());
+        SetWindowTextW(GetDlgItem(h, IDC_AUTH), (L"● 驗證碼 " + *c).c_str());
         TabCtrl_SetCurSel(hTab, 2); ShowPage(2);
         delete c; return 0; }
     case WM_SAVE: SaveSettings(); return 0;
