@@ -91,7 +91,7 @@ flowchart TD
   4. **排程（index 3）**：啟用排程核取方塊、頻率（每日／每週）、星期（週一～週日）、時間（`SysDateTimePick32`，格式 `HH:mm`）、下次執行時間預覽文字、立即執行備份按鈕。
   5. **環境需求（index 4）**：4 欄 `WC_LISTVIEWW`（項目、用途、狀態、版本／位置／說明），切入該頁或點擊「重新檢查」時觸發 `StartEnvScan()`。
   6. **備份記錄（index 5）**：`WC_LISTVIEWW`（`LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES`）列出備份資料夾內的 `.7z`。`RefreshHistory()` 掃描目錄並依檔名時間由新到舊排序，於切頁、手動重新整理與 `WM_DONE` 時呼叫；另有「開啟備份資料夾」按鈕。
-  7. **版權（index 6）**：靜態文字「作者：嘸用」與「授權說明：…」，以及一個 `SysLink` 控制項（`ICC_LINK_CLASS`）顯示可點擊的 `https://web.ija.one`（`NM_CLICK` / `NM_RETURN` → `ShellExecuteW`）。標籤欄寬以 `GetTextExtentPoint32W` 依最寬標籤量測，「作　　者：」以全形空白補齊與「授權說明：」等寬，內容緊接其後。頁籤寬度 72 → 64 以容納 7 個頁籤。
+  7. **版權（index 6）**：三列：「作者：嘸用」、「GitHub：」（`SysLink` 連到專案倉庫）、「授權說明：…」（`SysLink` 連到 `https://web.ija.one`）；連結使用 `ICC_LINK_CLASS`，`NM_CLICK` / `NM_RETURN` → `ShellExecuteW`。`CrLabelGithub()` 在「GitHub」字母間插入 U+200A 細空白，撐到與「授權說明：」同寬，使冒號對齊。標籤欄寬以 `GetTextExtentPoint32W` 依最寬標籤量測，「作　　者：」以全形空白補齊與「授權說明：」等寬，內容緊接其後。頁籤寬度 72 → 64 以容納 7 個頁籤。
 - **全域頂部列**：不屬於任何分頁，常駐顯示認證狀態 `IDC_AUTH`、桃紅色 `登入 GitHub` / `登出 GitHub` 按鈕（`IDC_LOGIN`）與 Logo 圖示（`IDC_LOGO`）。
 
 ### 4.3 XML 設定讀寫（L74–L202）

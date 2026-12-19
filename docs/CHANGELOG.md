@@ -75,7 +75,12 @@
 - 第 7 個頁籤（灰藍色）：作者「嘸用」；授權說明「凡用於推廣 https://web.ija.one 者，形式不限，所有檔案皆可自由使用、修改與散佈。」網址以 `SysLink` 呈現，可點擊。
 - 標籤欄寬依文字量測、全形空白補齊對齊；頁籤寬度 72 → 64。
 
-### 13. 其他
+### 13. 版權頁新增 GitHub 連結與標籤對齊
+
+- 新增「GitHub：」列，連結 `https://github.com/mybobtw/github_repo_backup_x64`（`SysLink`，`IDC_CR_V3`）。順序為作者、GitHub、授權說明。
+- 「GitHub：」比其他標籤窄，由 `CrLabelGithub()` 在字母間插入 U+200A 細空白補到與「授權說明：」同寬，三個標籤的冒號與左緣皆對齊。
+
+### 14. 其他
 
 - 新增 `.gitignore` 後移除暫時腳本（`pw.ps1`、`shot*.ps1`）與對應規則。
 
