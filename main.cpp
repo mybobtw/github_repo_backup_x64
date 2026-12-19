@@ -302,7 +302,7 @@ static void CheckAuth(wstring gh) {
     if (any) {
         wstring u; for (size_t k = 0; k < accts.size(); k++) u += (k ? L"、" : L"") + accts[k];
         msg = (accts.size() > 1 ? L"● " : L"● 已登入 GitHub：") + u;
-    } else msg = L"● 未登入（請按「登入 GitHub」）";
+    } else msg = L"● 未登入";
     PostMessageW(hMain, WM_AUTH, 0, (LPARAM)new wstring(msg));
 }
 
