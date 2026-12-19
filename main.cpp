@@ -133,24 +133,29 @@ static std::vector<wstring> CheckedNames() {
     return v;
 }
 static void Log(const wstring& s);
-// 右上角 logo：自訂圖片（GDI+，支援 png/jpg/bmp/gif/ico）縮成 24x24；空白或載入失敗＝內建圖示
-static HICON g_logoIcon = 0;
+// GitHub Logo：自訂圖片（GDI+，png/jpg/bmp/gif/ico）縮成 24/16/32 px，套用到右上角、視窗標題與工作列、系統匣；空白或載入失敗＝內建圖示
+static HICON g_ico[3] = {};   // 24（右上角）、16（標題列／系統匣）、32（工作列）
+static HICON MakeIcon(Gdiplus::Bitmap& src, int sz) {
+    Gdiplus::Bitmap dst(sz, sz, PixelFormat32bppPARGB);
+    { Gdiplus::Graphics g(&dst); g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic); g.DrawImage(&src, 0, 0, sz, sz); }
+    HICON ic = 0; dst.GetHICON(&ic); return ic;
+}
 static void ApplyLogo() {
     if (!hLogoPic) return;
-    HICON ic = 0; wstring path = GetText(hLogoP);
+    const int sz[3] = { 24, 16, 32 };
+    HICON ic[3] = {}; wstring path = GetText(hLogoP);
     if (!path.empty()) {
         Gdiplus::Bitmap src(path.c_str());
-        if (src.GetLastStatus() == Gdiplus::Ok) {
-            Gdiplus::Bitmap dst(24, 24, PixelFormat32bppPARGB);
-            { Gdiplus::Graphics g(&dst); g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic); g.DrawImage(&src, 0, 0, 24, 24); }
-            dst.GetHICON(&ic);
-        }
+        if (src.GetLastStatus() == Gdiplus::Ok) for (int k = 0; k < 3; k++) ic[k] = MakeIcon(src, sz[k]);
     }
-    bool custom = ic != 0;
-    if (!ic) ic = (HICON)LoadImageW(GetModuleHandleW(0), MAKEINTRESOURCEW(1), IMAGE_ICON, 24, 24, 0);
-    SendMessageW(hLogoPic, STM_SETICON, (WPARAM)ic, 0);
-    if (g_logoIcon) DestroyIcon(g_logoIcon);
-    g_logoIcon = custom ? ic : 0;
+    bool custom = ic[0] && ic[1] && ic[2];
+    if (!custom) { for (auto& x : ic) { if (x) DestroyIcon(x); x = 0; } for (int k = 0; k < 3; k++) ic[k] = (HICON)LoadImageW(GetModuleHandleW(0), MAKEINTRESOURCEW(1), IMAGE_ICON, sz[k], sz[k], 0); }
+    SendMessageW(hLogoPic, STM_SETICON, (WPARAM)ic[0], 0);
+    SendMessageW(hMain, WM_SETICON, ICON_SMALL, (LPARAM)ic[1]);
+    SendMessageW(hMain, WM_SETICON, ICON_BIG, (LPARAM)ic[2]);
+    if (g_tray) { NOTIFYICONDATAW n{ sizeof n }; n.hWnd = hMain; n.uID = 1; n.uFlags = NIF_ICON; n.hIcon = ic[1]; Shell_NotifyIconW(NIM_MODIFY, &n); }
+    for (auto& x : g_ico) if (x) DestroyIcon(x);
+    for (int k = 0; k < 3; k++) g_ico[k] = custom ? ic[k] : 0;
     if (!path.empty() && !custom) Log(L"無法載入 logo 圖片，改用預設圖示：" + path);
 }
 static void SaveSettings() {
@@ -950,7 +955,7 @@ static void SchedTick() {
 static void TrayAdd() {
     if (g_tray) return;
     NOTIFYICONDATAW n{ sizeof n }; n.hWnd = hMain; n.uID = 1; n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; n.uCallbackMessage = WM_TRAY;
-    n.hIcon = (HICON)LoadImageW(GetModuleHandleW(0), MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, 0);
+    n.hIcon = g_ico[1] ? g_ico[1] : (HICON)LoadImageW(GetModuleHandleW(0), MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, 0);
     wcscpy_s(n.szTip, L"GitHub 專案備份工具（排程待命中）");
     g_tray = Shell_NotifyIconW(NIM_ADD, &n) != FALSE;
 }
@@ -1027,7 +1032,7 @@ static void Create() {
     const struct { int id; const wchar_t* t; } bt[] = { { IDC_REFRESH, L"重新整理" }, { IDC_ALL, L"全選" }, { IDC_NONE, L"全不選" },
                                                           { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" }, { IDC_VIS_SET, L"設定" } };
     for (auto& b : bt) g_pg[0].push_back(Mk(L"BUTTON", b.t, BS_OWNERDRAW | WS_TABSTOP, b.id));
-    const struct { int id; const wchar_t* t; } lb[] = { { IDC_LBL1, L"備份資料夾" }, { IDC_LBL2, L"git 路徑" }, { IDC_LBL3, L"gh 路徑" }, { IDC_LBL4, L"7z 路徑" }, { IDC_LBL5, L"授權有效天數" }, { IDC_LBL6, L"保留備份份數" }, { IDC_LBL7, L"自訂 Logo" } };
+    const struct { int id; const wchar_t* t; } lb[] = { { IDC_LBL1, L"備份資料夾" }, { IDC_LBL2, L"git 路徑" }, { IDC_LBL3, L"gh 路徑" }, { IDC_LBL4, L"7z 路徑" }, { IDC_LBL5, L"授權有效天數" }, { IDC_LBL6, L"保留備份份數" }, { IDC_LBL7, L"Github Logo" } };
     for (auto& l : lb) g_pg[1].push_back(Mk(L"STATIC", l.t, 0, l.id));
     hOut = Mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_OUT, WS_EX_CLIENTEDGE);
     hGit = Mk(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, IDC_GIT, WS_EX_CLIENTEDGE);

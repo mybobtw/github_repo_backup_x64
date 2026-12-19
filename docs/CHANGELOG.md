@@ -188,3 +188,7 @@
 - 「設定」頁新增「自訂 Logo」欄與「瀏覽…」鈕：選一張圖（png/jpg/bmp/gif/ico，GDI+ 載入並縮成 24x24）取代右上角的 GitHub 圖示；選好立即套用並存檔。路徑存於設定檔 `<logoPath>`。
 - 欄位清空後按「儲存設定」即還原內建圖示；圖片載入失敗時改用內建圖示並在執行記錄提示。
 - 連結 `gdiplus.lib`（程式內以 `#pragma comment` 指定，`build.ps1` 不需改）。
+
+## 32. Github Logo 套用到視窗與系統匣
+- 設定頁欄位名稱「自訂 Logo」改為「Github Logo」。
+- 自訂圖片除右上角外，也套用到視窗標題列（16px）、工作列（32px）與系統匣圖示（`WM_SETICON`、`Shell_NotifyIconW`）；清空則全部還原內建圖示。
