@@ -563,7 +563,7 @@ static HWND Mk(const wchar_t* cls, const wchar_t* txt, DWORD st, int id, DWORD e
 }
 static std::vector<HWND> g_pg[7];
 // 備份記錄頁：掃描備份資料夾內的 .7z，由新到舊列出（格式 YYYYMMDD_HHMMSS_名稱.7z，或舊格式 YYYYMMDD_名稱.7z）
-struct HistRow { wstring key, when, name, size, file; double mb; };
+struct HistRow { wstring key, when, name, size, file; double mb; int grp = 0; };
 static std::vector<HistRow> g_hist; static int g_hCol = 1; static bool g_hAsc = true;   // 預設：專案名稱 → 備份時間（舊到新）
 static std::vector<wstring> HistChecked() {
     std::vector<wstring> v;
@@ -639,6 +639,12 @@ static void RefreshHistory() {
         double mb = (double)e.file_size(ec) / 1048576.0;
         wchar_t sz[32]; swprintf_s(sz, mb >= 1024 ? L"%.2f GB" : L"%.1f MB", mb >= 1024 ? mb / 1024 : mb);
         g_hist.push_back({ key, d + L" " + tm, name, sz, f, mb });
+    }
+    {   // 依專案名稱（A→Z）編號，相鄰專案顏色不同
+        std::vector<wstring> nm; for (auto& r : g_hist) nm.push_back(r.name);
+        std::sort(nm.begin(), nm.end(), [](const wstring& a, const wstring& b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; });
+        nm.erase(std::unique(nm.begin(), nm.end(), [](const wstring& a, const wstring& b) { return _wcsicmp(a.c_str(), b.c_str()) == 0; }), nm.end());
+        for (auto& r : g_hist) for (size_t i = 0; i < nm.size(); i++) if (_wcsicmp(nm[i].c_str(), r.name.c_str()) == 0) { r.grp = (int)i; break; }
     }
     FillHistory();
 }
@@ -917,7 +923,7 @@ static void Create() {
     g_pg[4] = { hEnv, Mk(L"BUTTON", L"重新檢查", BS_OWNERDRAW | WS_TABSTOP, IDC_ENV_REFRESH) };
     hHist = Mk(WC_LISTVIEWW, L"", LVS_REPORT | WS_BORDER, IDC_HIST_LIST);
     ListView_SetExtendedListViewStyle(hHist, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-    { const wchar_t* hd[] = { L"備份時間", L"專案", L"大小", L"檔名" }; int wd[] = { 200, 200, 90, 400 };
+    { const wchar_t* hd[] = { L"備份時間", L"專案名稱", L"大小", L"檔名" }; int wd[] = { 200, 200, 90, 400 };
       for (int i = 0; i < 4; i++) { LVCOLUMNW c{ LVCF_WIDTH | LVCF_TEXT, 0, wd[i], (LPWSTR)hd[i] }; ListView_InsertColumn(hHist, i, &c); } }
     g_pg[5] = { hHist, Mk(L"BUTTON", L"重新整理", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_REFRESH), Mk(L"BUTTON", L"全選", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_ALL), Mk(L"BUTTON", L"全不選", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_NONE), Mk(L"BUTTON", L"開啟備份資料夾", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_OPEN), Mk(L"BUTTON", L"刪除所選", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_DEL) };
     g_pg[6] = { Mk(L"STATIC", L"作　　者：", 0, IDC_CR_L1), Mk(L"STATIC", L"嘸用", 0, IDC_CR_V1), Mk(L"STATIC", L"授權說明：", 0, IDC_CR_L2),
@@ -960,6 +966,17 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 if (wcsncmp(u, L"https://", 8) == 0) ShellExecuteW(0, L"open", u, 0, 0, SW_SHOWNORMAL);
             }
             return 0;
+        }
+        if (((NMHDR*)l)->idFrom == IDC_HIST_LIST && ((NMHDR*)l)->code == NM_CUSTOMDRAW) {   // 不同專案不同底色
+            auto* cd = (NMLVCUSTOMDRAW*)l;
+            if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+                static const COLORREF pal[] = { RGB(222, 236, 252), RGB(224, 245, 228), RGB(255, 240, 214), RGB(240, 226, 248), RGB(255, 226, 226), RGB(220, 244, 244), RGB(250, 246, 204) };
+                size_t i = cd->nmcd.dwItemSpec;
+                if (i < g_hist.size()) { cd->clrTextBk = pal[g_hist[i].grp % 7]; cd->clrText = RGB(30, 30, 30); }
+                return CDRF_NEWFONT;
+            }
+            return CDRF_DODEFAULT;
         }
         if (((NMHDR*)l)->idFrom == IDC_LIST && ((NMHDR*)l)->code == NM_CUSTOMDRAW) {   // 依公開狀態著色
             auto* cd = (NMLVCUSTOMDRAW*)l;
