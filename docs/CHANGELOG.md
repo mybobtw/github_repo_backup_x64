@@ -70,7 +70,12 @@
 
 - 原本 manifest 輸出為 exe 旁的 `.manifest` 檔，單獨散佈 exe 會失去 Common Controls v6 樣式。`build.ps1` 連結參數加 `/MANIFEST:EMBED`，exe 內含 manifest，`build\` 不再產生 `.manifest`。
 
-### 12. 其他
+### 12. 新增「版權」頁籤
+
+- 第 7 個頁籤（灰藍色）：作者「嘸用」；授權說明「凡用於推廣 https://web.ija.one 者，形式不限，所有檔案皆可自由使用、修改與散佈。」網址以 `SysLink` 呈現，可點擊。
+- 標籤欄寬依文字量測、全形空白補齊對齊；頁籤寬度 72 → 64。
+
+### 13. 其他
 
 - 新增 `.gitignore` 後移除暫時腳本（`pw.ps1`、`shot*.ps1`）與對應規則。
 
