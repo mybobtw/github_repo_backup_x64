@@ -66,7 +66,11 @@
 - `build.ps1` 建置前產生 `version.h`、建置後刪除；`.gitignore` 加入 `version.h`。
 - 以檔案屬性驗證：`FileVersion` / `ProductVersion` 皆為建置時間，輸出檔名不變。
 
-### 11. 其他
+### 11. manifest 內嵌
+
+- 原本 manifest 輸出為 exe 旁的 `.manifest` 檔，單獨散佈 exe 會失去 Common Controls v6 樣式。`build.ps1` 連結參數加 `/MANIFEST:EMBED`，exe 內含 manifest，`build\` 不再產生 `.manifest`。
+
+### 12. 其他
 
 - 新增 `.gitignore` 後移除暫時腳本（`pw.ps1`、`shot*.ps1`）與對應規則。
 

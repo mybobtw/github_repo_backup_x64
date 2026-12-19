@@ -15,7 +15,6 @@
 | `app.rc` | 資源腳本，嵌入圖示資源 `1 ICON "github-one.ico"` 與 `VERSIONINFO` 版本資源（引入由 `build.ps1` 產生的 `version.h`） |
 | `github-one.ico` / `github-one_github-one.svg` | 應用程式圖示與原始向量圖 |
 | `build\github_repo_backup_x64.exe` | 建置產出的執行檔（列於 `.gitignore`） |
-| `build\github_repo_backup_x64.exe.manifest` | Windows 應用程式清單，宣告 `asInvoker` 權限與 Common Controls v6 視覺樣式（列於 `.gitignore`） |
 | `github_repo_backup_x64.xml` | 執行期設定檔，儲存路徑、保留份數、排程與已勾選專案（列於 `.gitignore`） |
 | `docs/README.md` | 使用說明與設定欄位文件 |
 | `docs/REQUIREMENTS.md` | 需求清單與目前實作狀態 |
@@ -30,11 +29,11 @@
 
 0. 建置前產生 `version.h`：`BUILD_VER_STR`（`YYYYMMDD_HHMMSS`）與 `BUILD_VER_NUM`（`年,月日,時分,秒`），建置後刪除（列於 `.gitignore`）。
 1. `rc /nologo app.rc` 編譯圖示與版本資源 `app.res`。
-2. `cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE main.cpp app.res /Fe:build\github_repo_backup_x64.exe /link /MACHINE:X64 /SUBSYSTEM:WINDOWS ...`
+2. `cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE main.cpp app.res /Fe:build\github_repo_backup_x64.exe /link /MACHINE:X64 /MANIFEST:EMBED /SUBSYSTEM:WINDOWS ...`
    - 於 `main.cpp` 加上 `#ifndef _WIN64` 編譯期防呆，搭配 `/MACHINE:X64` 明確鎖定 64 位元（x64）目標。
    - 採用 `/MT` 靜態連結 C 執行階段，目標機器無需另裝 VC++ 可轉散發套件。
    - 連結系統函式庫：`user32.lib`、`gdi32.lib`、`comctl32.lib`、`shell32.lib`、`ole32.lib`、`advapi32.lib`、`comdlg32.lib`。
-   - 透過 `#pragma comment(linker, ...)` 啟用 `Microsoft.Windows.Common-Controls` 6.0.0.0。
+   - 透過 `#pragma comment(linker, ...)` 啟用 `Microsoft.Windows.Common-Controls` 6.0.0.0；`/MANIFEST:EMBED` 將 manifest（`asInvoker`、Common Controls v6）內嵌於 exe，單獨散佈 exe 也有視覺樣式。
    - 除 `Msftedit.dll`（於執行期以 `LoadLibraryW` 載入 RichEdit 控制項）外，無其他第三方 C++ 函式庫相依。
 
 ---
