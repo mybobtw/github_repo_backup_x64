@@ -85,12 +85,12 @@ flowchart TD
   - `TabProc`（L657–L685）子類化 `WC_TABCONTROLW`，透過裁剪區域與 `RoundRect` 繪製高度 32px 的上圓角彩色分頁，並於底部繪製選中分頁色的底線（色彩表 `C_TAB`）。
   - `DrawItem`（L547–L576）處理 `BS_OWNERDRAW` 按鈕（色彩表 `C_BTN`），繪製圓角按鈕與按下／停用狀態。
 - **五個分頁（由 `g_pg[5]` 管理顯示切換）**：
-  1. **專案備份（index 0）**：`WC_LISTVIEWW`（`LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES`，`NM_CUSTOMDRAW` 依公開狀態著色：公開紅、私人綠、內部藍）顯示「序號」「專案名稱」「公開狀態（點擊變更）」三欄；`NM_CLICK` 點狀態欄會彈出選單與確認視窗，確認後由 `ApplyJobs()` 背景執行 `gh repo edit <repo> --visibility <v> --accept-visibility-change-consequences`，再呼叫 `ListRepos()` 重新載入（勾選框在序號欄；名稱在 subitem 1，`CheckedNames()` 由此欄讀取；狀態在 subitem 2），搭配重新整理、全選、全不選、開始備份、停止按鈕。
+  1. **專案備份（index 0）**：`WC_LISTVIEWW`（`LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES`，`NM_CUSTOMDRAW` 依公開狀態著色：公開紅、私人綠、內部藍）顯示「序號」「專案名稱（雙擊改名）」「公開狀態（勾選＝公開）」三欄；公開狀態以 `☑ 公開／☐ 私人` 呈現，`NM_CLICK` 點該格只切換待套用值（`g_visNew`），`NM_DBLCLK` 點名稱格以 `BeginEdit()` 就地編輯（`g_nameNew`），待套用的格子以黃底標示；按橘色「設定」鈕（`IDC_VIS_SET`）並確認後，`ApplyJobs()` 於背景先執行 `gh repo edit <repo> --visibility <v> --accept-visibility-change-consequences`，再執行 `gh repo rename <新名> -R <舊全名> --yes`，最後呼叫 `ListRepos()` 重新載入（勾選框在序號欄；名稱在 subitem 1，`CheckedNames()` 由此欄讀取；狀態在 subitem 2），搭配重新整理、全選、全不選、開始備份、停止按鈕。
   2. **設定（index 1）**：備份資料夾（含 `SHBrowseForFolderW` 瀏覽按鈕）、`git` / `gh` / `7z` 路徑（各有「瀏覽…」按鈕，以 `GetOpenFileNameW` 選 `.exe`）、授權有效天數（1–365）、保留備份份數（1–999）、開機自動啟動核取方塊、儲存設定、檢查環境。
   3. **執行記錄（index 2）**：`RICHEDIT50W`（`Msftedit.dll`），啟用 `EM_AUTOURLDETECT` 與 `EN_LINK`，在 `WM_NOTIFY` 攔截滑鼠左鍵放開事件並用 `ShellExecuteW` 開啟 `https://` 網址；切至該頁時強制 `EM_SCROLLCARET` 與 `RedrawWindow`。
   4. **排程（index 3）**：啟用排程核取方塊、頻率（每日／每週）、星期（週一～週日）、時間（`SysDateTimePick32`，格式 `HH:mm`）、下次執行時間預覽文字、立即執行備份按鈕。
   5. **環境需求（index 4）**：4 欄 `WC_LISTVIEWW`（項目、用途、狀態、版本／位置／說明），切入該頁或點擊「重新檢查」時觸發 `StartEnvScan()`。
-  6. **備份記錄（index 5）**：`WC_LISTVIEWW`（`LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES`）列出備份資料夾內的 `.7z`。`RefreshHistory()` 掃描目錄並依檔名時間由新到舊排序，於切頁、手動重新整理與 `WM_DONE` 時呼叫；另有「開啟備份資料夾」按鈕。
+  6. **備份記錄（index 5）**：`WC_LISTVIEWW`（`LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES`，可多選）列出備份資料夾內的 `.7z`。`RefreshHistory()` 掃描目錄後交給 `FillHistory()` 排序並填入，於切頁、手動重新整理與 `WM_DONE` 時呼叫。預設排序為「專案名稱 A→Z、備份時間舊到新」；`LVN_COLUMNCLICK` 點標題切換主排序與升降（標題顯示 `HDF_SORTUP/DOWN` 箭頭），同值時仍依專案名稱、時間。`NM_CUSTOMDRAW` 依專案名稱以 7 色循環著底色。按鈕：重新整理、全選、全不選、開啟備份資料夾、刪除所選（亦可按 Delete 鍵）；`DeleteHistory()` 確認後以 `SHFileOperationW`（`FOF_ALLOWUNDO`）將已勾選檔案移到資源回收筒。
   7. **版權（index 6）**：三列：「作　　者：嘸用」、「授權說明：」（`SysLink`，兩行，連到 `https://web.ija.one`）、「專案網址：」（`SysLink` 連到 `https://github.com/mybobtw`）；連結使用 `ICC_LINK_CLASS`，`NM_CLICK` / `NM_RETURN` → `ShellExecuteW`。標籤欄寬以 `GetTextExtentPoint32W` 量測，內容欄左移 14px 留間距。頁籤寬度 72 → 64 以容納 7 個頁籤。
 - **全域頂部列**：不屬於任何分頁，常駐顯示認證狀態 `IDC_AUTH`、桃紅色 `登入 GitHub` / `登出 GitHub` 按鈕（`IDC_LOGIN`）與 Logo 圖示（`IDC_LOGO`）。
 
