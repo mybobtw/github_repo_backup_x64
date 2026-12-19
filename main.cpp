@@ -30,7 +30,7 @@ enum {
     IDC_TAB = 100, IDC_LIST, IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP,
     IDC_OUT, IDC_GIT, IDC_GH, IDC_7Z, IDC_BROWSE, IDC_SAVE, IDC_LOG,
     IDC_LBL1, IDC_LBL2, IDC_LBL3, IDC_LBL4, IDC_LOGO, IDC_LOGIN, IDC_AUTH, IDC_CHECK, IDC_LBL5, IDC_DAYS,
-    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z, IDC_SCH_SAVE, IDC_CR_L1, IDC_CR_V1, IDC_CR_L2, IDC_CR_V2, IDC_CR_L3, IDC_CR_V3
+    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z, IDC_SCH_SAVE, IDC_CR_L1, IDC_CR_V1, IDC_CR_L2, IDC_CR_V2, IDC_CR_L3, IDC_CR_V3, IDC_VIS_SET
 };
 std::atomic<bool> g_authOk{ false }, g_logging{ false };
 std::atomic<long long> g_authTime{ 0 };            // 授權時間（Unix 秒），存於 XML
@@ -49,7 +49,7 @@ const COLORREF C_TAB[7] = { RGB(33, 110, 200), RGB(40, 150, 80), RGB(215, 120, 2
 struct BtnColor { int id; COLORREF c; };
 const BtnColor C_BTN[] = {
     { IDC_REFRESH, RGB(33, 110, 200) }, { IDC_ALL, RGB(0, 150, 160) }, { IDC_NONE, RGB(110, 120, 130) },
-    { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
+    { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) },    { IDC_VIS_SET, RGB(225, 120, 20) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
     { IDC_HIST_REFRESH, RGB(190, 60, 70) }, { IDC_HIST_OPEN, RGB(110, 120, 130) },
     { IDC_BROWSE, RGB(130, 70, 170) }, { IDC_BROWSE_GIT, RGB(130, 70, 170) }, { IDC_BROWSE_GH, RGB(130, 70, 170) }, { IDC_BROWSE_7Z, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) }, { IDC_SCH_SAVE, RGB(215, 120, 20) },
 };
@@ -501,12 +501,20 @@ static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstri
     PostMessageW(hMain, WM_DONE, 0, 0);
 }
 
-// 變更倉庫公開狀態（gh repo edit）；完成後重新載入清單
-static void ChangeVis(wstring gh, wstring full, wstring vis, wstring label) {
-    Log(L"▶ " + full + L"：變更為「" + label + L"」…");
-    std::string o;
-    int rc = Run(Q(gh) + L" repo edit " + Q(full) + L" --visibility " + vis + L" --accept-visibility-change-consequences", &o);
-    if (rc) Log(L"✘ 變更失敗：" + FromU8(o)); else Log(L"✔ 已變更：" + full + L" → " + label);
+static std::vector<wstring> g_visOrig, g_visNew;   // 公開狀態：原值 / 待套用值（公開、私人、內部）
+static wstring VisCell(size_t i) {
+    const wstring& v = g_visNew[i];
+    if (v == L"公開") return L"☑ 公開"; if (v == L"私人") return L"☐ 私人"; return v;
+}
+// 逐一套用已勾選／取消的公開狀態變更；完成後重新載入清單
+static void ApplyVis(wstring gh, std::vector<std::pair<wstring, wstring>> todo) {
+    for (auto& t : todo) {
+        bool pub = t.second == L"公開";
+        Log(L"▶ " + t.first + L"：變更為「" + t.second + L"」…");
+        std::string o;
+        int rc = Run(Q(gh) + L" repo edit " + Q(t.first) + L" --visibility " + (pub ? L"public" : L"private") + L" --accept-visibility-change-consequences", &o);
+        if (rc) Log(L"✘ 變更失敗：" + FromU8(o)); else Log(L"✔ 已變更：" + t.first + L" → " + t.second);
+    }
     ListRepos(gh);
 }
 
@@ -569,8 +577,8 @@ static void Layout() {
     MoveWindow(hList, x, y, w, H - y - 70, TRUE);
     ListView_SetColumnWidth(hList, 0, 80); ListView_SetColumnWidth(hList, 2, 190); ListView_SetColumnWidth(hList, 1, max(100, w - 80 - 190 - 24));
     int by = H - 56, bw = 96;
-    int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP };
-    for (int i = 0; i < 5; i++) MoveWindow(GetDlgItem(hMain, ids[i]), x + i * (bw + 8), by, bw, 32, TRUE);
+    int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP, IDC_VIS_SET };
+    for (int i = 0; i < 6; i++) MoveWindow(GetDlgItem(hMain, ids[i]), x + i * (bw + 8), by, bw, 32, TRUE);
     // 設定頁
     struct { int lbl, ed; } rows[] = { { IDC_LBL1, IDC_OUT }, { IDC_LBL2, IDC_GIT }, { IDC_LBL3, IDC_GH }, { IDC_LBL4, IDC_7Z }, { IDC_LBL5, IDC_DAYS }, { IDC_LBL6, IDC_KEEP } };
     for (int i = 0; i < 6; i++) {
@@ -620,6 +628,7 @@ static void SetBusy(bool b) {
     g_run = b;
     EnableWindow(GetDlgItem(hMain, IDC_START), !b);
     EnableWindow(GetDlgItem(hMain, IDC_REFRESH), !b);
+    EnableWindow(GetDlgItem(hMain, IDC_VIS_SET), !b);
     EnableWindow(GetDlgItem(hMain, IDC_STOP), b);
 }
 static void Fill(HDC dc, RECT r, COLORREF c) { HBRUSH b = CreateSolidBrush(c); FillRect(dc, &r, b); DeleteObject(b); }
@@ -784,10 +793,10 @@ static void Create() {
     ListView_SetExtendedListViewStyle(hList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
     LVCOLUMNW c0{ LVCF_WIDTH | LVCF_TEXT, 0, 80, (LPWSTR)L"序號" }; ListView_InsertColumn(hList, 0, &c0);   // 勾選框在此欄
     LVCOLUMNW c1{ LVCF_WIDTH | LVCF_TEXT, 0, 500, (LPWSTR)L"專案名稱" }; ListView_InsertColumn(hList, 1, &c1);
-    LVCOLUMNW c2{ LVCF_WIDTH | LVCF_TEXT, 0, 110, (LPWSTR)L"公開狀態（點擊變更）" }; ListView_InsertColumn(hList, 2, &c2);
+    LVCOLUMNW c2{ LVCF_WIDTH | LVCF_TEXT, 0, 110, (LPWSTR)L"公開狀態（勾選＝公開）" }; ListView_InsertColumn(hList, 2, &c2);
     g_pg[0] = { hList };
     const struct { int id; const wchar_t* t; } bt[] = { { IDC_REFRESH, L"重新整理" }, { IDC_ALL, L"全選" }, { IDC_NONE, L"全不選" },
-                                                          { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" } };
+                                                          { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" }, { IDC_VIS_SET, L"設定" } };
     for (auto& b : bt) g_pg[0].push_back(Mk(L"BUTTON", b.t, BS_OWNERDRAW | WS_TABSTOP, b.id));
     const struct { int id; const wchar_t* t; } lb[] = { { IDC_LBL1, L"備份資料夾" }, { IDC_LBL2, L"git 路徑" }, { IDC_LBL3, L"gh 路徑" }, { IDC_LBL4, L"7z 路徑" }, { IDC_LBL5, L"授權有效天數" }, { IDC_LBL6, L"保留備份份數" } };
     for (auto& l : lb) g_pg[1].push_back(Mk(L"STATIC", l.t, 0, l.id));
@@ -868,10 +877,10 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             case CDDS_PREPAINT: return CDRF_NOTIFYITEMDRAW;
             case CDDS_ITEMPREPAINT: return CDRF_NOTIFYSUBITEMDRAW;
             case CDDS_ITEMPREPAINT | CDDS_SUBITEM:
-                if (cd->iSubItem == 2) {
-                    wchar_t b[32] = {}; ListView_GetItemText(hList, (int)cd->nmcd.dwItemSpec, 2, b, 32);
-                    wstring v = b;
-                    if (v == L"公開") { cd->clrTextBk = RGB(255, 222, 222); cd->clrText = RGB(180, 0, 0); }
+                if (cd->iSubItem == 2 && (size_t)cd->nmcd.dwItemSpec < g_visNew.size()) {
+                    size_t i = cd->nmcd.dwItemSpec; const wstring& v = g_visNew[i];
+                    if (g_visNew[i] != g_visOrig[i]) { cd->clrTextBk = RGB(255, 236, 170); cd->clrText = RGB(140, 80, 0); }   // 待套用
+                    else if (v == L"公開") { cd->clrTextBk = RGB(255, 222, 222); cd->clrText = RGB(180, 0, 0); }
                     else if (v == L"私人") { cd->clrTextBk = RGB(220, 242, 228); cd->clrText = RGB(20, 110, 50); }
                     else if (v == L"內部") { cd->clrTextBk = RGB(222, 233, 250); cd->clrText = RGB(30, 70, 160); }
                 }
@@ -879,28 +888,15 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             return CDRF_DODEFAULT;
         }
-        if (((NMHDR*)l)->idFrom == IDC_LIST && ((NMHDR*)l)->code == NM_CLICK) {   // 點「公開狀態」欄 → 變更公開狀態
+        if (((NMHDR*)l)->idFrom == IDC_LIST && ((NMHDR*)l)->code == NM_CLICK) {   // 點「公開狀態」欄 → 切換勾選（按「設定」才生效）
             auto* ia = (NMITEMACTIVATE*)l;
             LVHITTESTINFO hti{}; hti.pt = ia->ptAction;
-            if (ListView_SubItemHitTest(hList, &hti) < 0 || hti.iSubItem != 2) return 0;
+            if (ListView_SubItemHitTest(hList, &hti) < 0 || hti.iSubItem != 2 || hti.iItem < 0 || (size_t)hti.iItem >= g_visNew.size()) return 0;
             if (g_run) { MessageBoxW(h, L"備份進行中，請稍後再變更。", L"提示", MB_ICONINFORMATION); return 0; }
-            wchar_t nm[512] = {}, cur[32] = {};
-            ListView_GetItemText(hList, hti.iItem, 1, nm, 512); ListView_GetItemText(hList, hti.iItem, 2, cur, 32);
-            struct { const wchar_t* label; const wchar_t* val; } opt[] = { { L"公開", L"public" }, { L"私人", L"private" }, { L"內部", L"internal" } };
-            HMENU mn = CreatePopupMenu();
-            for (int i = 0; i < 3; i++) {
-                bool isCur = wcscmp(cur, opt[i].label) == 0;
-                if (i == 2 && !isCur) continue;   // 「內部」只有組織倉庫才有
-                AppendMenuW(mn, MF_STRING | (isCur ? MF_CHECKED | MF_GRAYED : 0), i + 1, opt[i].label);
-            }
-            POINT pt; GetCursorPos(&pt);
-            int c = TrackPopupMenu(mn, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, 0); DestroyMenu(mn);
-            if (c < 1) return 0;
-            wstring msg = wstring(L"要將\n\n    ") + nm + L"\n\n由「" + cur + L"」改為「" + opt[c - 1].label + L"」嗎？";
-            if (c == 1) msg += L"\n\n公開後，任何人都能看到原始碼與完整提交歷史。";
-            if (MessageBoxW(h, msg.c_str(), L"變更公開狀態", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return 0;
-            g_checked = CheckedNames();   // 重新載入後保留勾選
-            std::thread(ChangeVis, GetText(hGh), wstring(nm), wstring(opt[c - 1].val), wstring(opt[c - 1].label)).detach();
+            wstring& v = g_visNew[hti.iItem];
+            if (v != L"公開" && v != L"私人") return 0;   // 「內部」不可切換
+            v = v == L"公開" ? L"私人" : L"公開";
+            wstring t = VisCell(hti.iItem); ListView_SetItemText(hList, hti.iItem, 2, (LPWSTR)t.c_str());
             return 0;
         }
         if ((((NMHDR*)l)->idFrom == IDC_CR_V2 || ((NMHDR*)l)->idFrom == IDC_CR_V3) && (((NMHDR*)l)->code == NM_CLICK || ((NMHDR*)l)->code == NM_RETURN)) {   // 版權頁網址
@@ -932,6 +928,17 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case IDC_SCH_EN: SchChanged(); break;
         case IDC_AUTOSTART: SaveSettings(); break;
         case IDC_SCH_FREQ: case IDC_SCH_DAY: if (HIWORD(w) == CBN_SELCHANGE) SchChanged(); break;
+        case IDC_VIS_SET: {
+            wchar_t nm[512]; wstring list; std::vector<std::pair<wstring, wstring>> todo; bool toPub = false;
+            for (size_t i = 0; i < g_visNew.size(); i++) if (g_visNew[i] != g_visOrig[i]) {
+                ListView_GetItemText(hList, (int)i, 1, nm, 512); todo.push_back({ nm, g_visNew[i] });
+                list += L"\n    " + wstring(nm) + L"：" + g_visOrig[i] + L" → " + g_visNew[i]; if (g_visNew[i] == L"公開") toPub = true;
+            }
+            if (todo.empty()) { MessageBoxW(h, L"沒有待套用的公開狀態變更。", L"提示", MB_ICONINFORMATION); break; }
+            wstring msg = L"要套用以下變更嗎？\n" + list; if (toPub) msg += L"\n\n公開後，任何人都能看到原始碼與完整提交歷史。";
+            if (MessageBoxW(h, msg.c_str(), L"變更公開狀態", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) break;
+            g_checked = CheckedNames();   // 重新載入後保留勾選
+            std::thread(ApplyVis, GetText(hGh), todo).detach(); break; }
         case IDC_STOP: g_stop = true; Log(L"停止中…"); break;
         case IDC_SAVE: case IDC_SCH_SAVE: SaveSettings(); MessageBoxW(h, L"設定已儲存。", L"提示", MB_ICONINFORMATION); break;
         case IDC_BROWSE_GIT: case IDC_BROWSE_GH: case IDC_BROWSE_7Z: {   // 選擇執行檔
@@ -964,6 +971,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         auto* v = (std::vector<wstring>*)l;
         if (v) {
             ListView_DeleteAllItems(hList);
+            g_visOrig.clear();
             int i = 0;
             for (auto& row : *v) {
                 size_t t = row.find(L'\t');
@@ -972,7 +980,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 LVITEMW it{ LVIF_TEXT, i }; it.pszText = (LPWSTR)no.c_str();
                 ListView_InsertItem(hList, &it);
                 ListView_SetItemText(hList, i, 1, (LPWSTR)r.c_str());
-                ListView_SetItemText(hList, i, 2, (LPWSTR)vis.c_str());
+                g_visOrig.push_back(vis); g_visNew = g_visOrig;
+                wstring cell = VisCell(i); ListView_SetItemText(hList, i, 2, (LPWSTR)cell.c_str());
                 for (auto& c : g_checked) if (c == r) { ListView_SetCheckState(hList, i, TRUE); break; }
                 i++;
             }
