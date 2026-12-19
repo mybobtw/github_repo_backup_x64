@@ -30,7 +30,7 @@ enum {
     IDC_TAB = 100, IDC_LIST, IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP,
     IDC_OUT, IDC_GIT, IDC_GH, IDC_7Z, IDC_BROWSE, IDC_SAVE, IDC_LOG,
     IDC_LBL1, IDC_LBL2, IDC_LBL3, IDC_LBL4, IDC_LOGO, IDC_LOGIN, IDC_AUTH, IDC_CHECK, IDC_LBL5, IDC_DAYS,
-    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z, IDC_SCH_SAVE, IDC_CR_L1, IDC_CR_V1, IDC_CR_L2, IDC_CR_V2, IDC_CR_L3, IDC_CR_V3, IDC_VIS_SET
+    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z, IDC_SCH_SAVE, IDC_CR_L1, IDC_CR_V1, IDC_CR_L2, IDC_CR_V2, IDC_CR_L3, IDC_CR_V3, IDC_VIS_SET, IDC_HIST_DEL, IDC_HIST_ALL, IDC_HIST_NONE
 };
 std::atomic<bool> g_authOk{ false }, g_logging{ false };
 std::atomic<long long> g_authTime{ 0 };            // 授權時間（Unix 秒），存於 XML
@@ -50,7 +50,7 @@ struct BtnColor { int id; COLORREF c; };
 const BtnColor C_BTN[] = {
     { IDC_REFRESH, RGB(33, 110, 200) }, { IDC_ALL, RGB(0, 150, 160) }, { IDC_NONE, RGB(110, 120, 130) },
     { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) },    { IDC_VIS_SET, RGB(225, 120, 20) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
-    { IDC_HIST_REFRESH, RGB(190, 60, 70) }, { IDC_HIST_OPEN, RGB(110, 120, 130) },
+    { IDC_HIST_REFRESH, RGB(190, 60, 70) }, { IDC_HIST_OPEN, RGB(110, 120, 130) }, { IDC_HIST_DEL, RGB(170, 90, 20) }, { IDC_HIST_ALL, RGB(0, 150, 160) }, { IDC_HIST_NONE, RGB(110, 120, 130) },
     { IDC_BROWSE, RGB(130, 70, 170) }, { IDC_BROWSE_GIT, RGB(130, 70, 170) }, { IDC_BROWSE_GH, RGB(130, 70, 170) }, { IDC_BROWSE_7Z, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) }, { IDC_SCH_SAVE, RGB(215, 120, 20) },
 };
 
@@ -565,7 +565,13 @@ static std::vector<HWND> g_pg[7];
 // 備份記錄頁：掃描備份資料夾內的 .7z，由新到舊列出（格式 YYYYMMDD_HHMMSS_名稱.7z，或舊格式 YYYYMMDD_名稱.7z）
 struct HistRow { wstring key, when, name, size, file; double mb; };
 static std::vector<HistRow> g_hist; static int g_hCol = 0; static bool g_hAsc = false;   // 預設：備份時間，新到舊
+static std::vector<wstring> HistChecked() {
+    std::vector<wstring> v;
+    for (int i = 0, n = ListView_GetItemCount(hHist); i < n; i++) if (ListView_GetCheckState(hHist, i)) { wchar_t f[512] = {}; ListView_GetItemText(hHist, i, 3, f, 512); v.push_back(f); }
+    return v;
+}
 static void FillHistory() {
+    auto keep = HistChecked();
     auto cmp = [](const HistRow& a, const HistRow& b) {
         switch (g_hCol) {
         case 1: return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0;
@@ -582,6 +588,7 @@ static void FillHistory() {
         ListView_SetItemText(hHist, i, 1, (LPWSTR)r.name.c_str());
         ListView_SetItemText(hHist, i, 2, (LPWSTR)r.size.c_str());
         ListView_SetItemText(hHist, i, 3, (LPWSTR)r.file.c_str());
+        for (auto& k : keep) if (k == r.file) { ListView_SetCheckState(hHist, i, TRUE); break; }
         i++;
     }
     HWND hd = ListView_GetHeader(hHist);
@@ -591,6 +598,25 @@ static void FillHistory() {
         Header_SetItem(hd, c, &hi);
     }
     SendMessageW(hHist, WM_SETREDRAW, TRUE, 0);
+}
+// 刪除備份記錄中選取的檔案（移到資源回收筒，可還原）
+static void DeleteHistory() {
+    if (g_run) { MessageBoxW(hMain, L"備份進行中，請稍後再刪除。", L"提示", MB_ICONINFORMATION); return; }
+    wstring dir = GetText(hOut), paths; std::vector<wstring> files;
+    for (int i = 0, n = ListView_GetItemCount(hHist); i < n; i++) {
+        if (!ListView_GetCheckState(hHist, i)) continue;
+        wchar_t f[512] = {}; ListView_GetItemText(hHist, i, 3, f, 512);
+        files.push_back(f); paths += (fs::path(dir) / f).wstring(); paths.push_back(L'\0');
+    }
+    if (files.empty()) { MessageBoxW(hMain, L"請先勾選要刪除的備份檔。", L"提示", MB_ICONINFORMATION); return; }
+    wstring msg = L"要刪除以下 " + std::to_wstring(files.size()) + L" 個備份檔嗎？（會移到資源回收筒）\n";
+    for (size_t i = 0; i < files.size() && i < 10; i++) msg += L"\n    " + files[i];
+    if (files.size() > 10) msg += L"\n    …";
+    if (MessageBoxW(hMain, msg.c_str(), L"刪除備份", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+    paths.push_back(L'\0');
+    SHFILEOPSTRUCTW op{}; op.hwnd = hMain; op.wFunc = FO_DELETE; op.pFrom = paths.c_str(); op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT;
+    int rc = SHFileOperationW(&op);
+    Log(rc || op.fAnyOperationsAborted ? L"✘ 刪除備份未完成" : L"✔ 已刪除 " + std::to_wstring(files.size()) + L" 個備份檔（資源回收筒）");
 }
 static void RefreshHistory() {
     g_hist.clear();
@@ -667,9 +693,12 @@ static void Layout() {
     }
     // 備份記錄頁
     MoveWindow(hHist, x, y, w, H - y - 70, TRUE);
-    ListView_SetColumnWidth(hHist, 3, max(100, w - 170 - 200 - 90 - 24));
+    ListView_SetColumnWidth(hHist, 3, max(100, w - 200 - 200 - 90 - 24));
     MoveWindow(GetDlgItem(hMain, IDC_HIST_REFRESH), x, H - 56, 110, 32, TRUE);
-    MoveWindow(GetDlgItem(hMain, IDC_HIST_OPEN), x + 118, H - 56, 130, 32, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_HIST_ALL), x + 118, H - 56, 80, 32, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_HIST_NONE), x + 206, H - 56, 96, 32, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_HIST_OPEN), x + 310, H - 56, 140, 32, TRUE);
+    MoveWindow(GetDlgItem(hMain, IDC_HIST_DEL), x + 458, H - 56, 110, 32, TRUE);
     // 排程頁
     MoveWindow(hSchEn, x, 60, w, 24, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_SCH_L1), x, 108, 100, 22, TRUE);  MoveWindow(hSchFreq, x + 110, 104, 140, 200, TRUE);
@@ -881,11 +910,11 @@ static void Create() {
     { const wchar_t* hd[] = { L"項目", L"用途", L"狀態", L"版本／位置／說明" }; int wd[] = { 150, 170, 110, 400 };
       for (int i = 0; i < 4; i++) { LVCOLUMNW c{ LVCF_WIDTH | LVCF_TEXT, 0, wd[i], (LPWSTR)hd[i] }; ListView_InsertColumn(hEnv, i, &c); } }
     g_pg[4] = { hEnv, Mk(L"BUTTON", L"重新檢查", BS_OWNERDRAW | WS_TABSTOP, IDC_ENV_REFRESH) };
-    hHist = Mk(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | WS_BORDER, IDC_HIST_LIST);
-    ListView_SetExtendedListViewStyle(hHist, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-    { const wchar_t* hd[] = { L"備份時間", L"專案", L"大小", L"檔名" }; int wd[] = { 170, 200, 90, 400 };
+    hHist = Mk(WC_LISTVIEWW, L"", LVS_REPORT | WS_BORDER, IDC_HIST_LIST);
+    ListView_SetExtendedListViewStyle(hHist, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+    { const wchar_t* hd[] = { L"備份時間", L"專案", L"大小", L"檔名" }; int wd[] = { 200, 200, 90, 400 };
       for (int i = 0; i < 4; i++) { LVCOLUMNW c{ LVCF_WIDTH | LVCF_TEXT, 0, wd[i], (LPWSTR)hd[i] }; ListView_InsertColumn(hHist, i, &c); } }
-    g_pg[5] = { hHist, Mk(L"BUTTON", L"重新整理", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_REFRESH), Mk(L"BUTTON", L"開啟備份資料夾", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_OPEN) };
+    g_pg[5] = { hHist, Mk(L"BUTTON", L"重新整理", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_REFRESH), Mk(L"BUTTON", L"全選", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_ALL), Mk(L"BUTTON", L"全不選", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_NONE), Mk(L"BUTTON", L"開啟備份資料夾", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_OPEN), Mk(L"BUTTON", L"刪除所選", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_DEL) };
     g_pg[6] = { Mk(L"STATIC", L"作　　者：", 0, IDC_CR_L1), Mk(L"STATIC", L"嘸用", 0, IDC_CR_V1), Mk(L"STATIC", L"授權說明：", 0, IDC_CR_L2),
                 Mk(L"STATIC", L"專案網址：", 0, IDC_CR_L3),
                 Mk(L"SysLink", L"<a href=\"https://github.com/mybobtw\">https://github.com/mybobtw</a>", 0, IDC_CR_V3),
@@ -945,6 +974,9 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             return CDRF_DODEFAULT;
         }
+        if (((NMHDR*)l)->idFrom == IDC_HIST_LIST && ((NMHDR*)l)->code == LVN_KEYDOWN && ((NMLVKEYDOWN*)l)->wVKey == VK_DELETE) {   // Delete 鍵
+            DeleteHistory(); RefreshHistory(); return 0;
+        }
         if (((NMHDR*)l)->idFrom == IDC_HIST_LIST && ((NMHDR*)l)->code == LVN_COLUMNCLICK) {   // 點欄位標題排序，再點一次反向
             int c = ((NMLISTVIEW*)l)->iSubItem;
             if (c == g_hCol) g_hAsc = !g_hAsc; else { g_hCol = c; g_hAsc = (c != 0); }
@@ -993,6 +1025,10 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case IDC_START: case IDC_SCH_NOW: StartBackup(false); break;
         case IDC_ENV_REFRESH: StartEnvScan(); break;
         case IDC_HIST_REFRESH: RefreshHistory(); break;
+        case IDC_HIST_ALL: case IDC_HIST_NONE:
+            for (int i = 0, n = ListView_GetItemCount(hHist); i < n; i++) ListView_SetCheckState(hHist, i, LOWORD(w) == IDC_HIST_ALL);
+            break;
+        case IDC_HIST_DEL: DeleteHistory(); RefreshHistory(); break;
         case IDC_HIST_OPEN: { std::error_code ec; fs::create_directories(GetText(hOut), ec); ShellExecuteW(0, L"open", GetText(hOut).c_str(), 0, 0, SW_SHOWNORMAL); break; }
         case IDC_SCH_EN: SchChanged(); break;
         case IDC_AUTOSTART: SaveSettings(); break;
