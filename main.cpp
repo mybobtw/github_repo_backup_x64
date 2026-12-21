@@ -464,6 +464,7 @@ static void ListRepos(wstring gh) {
     PostMessageW(hMain, WM_REPOS, 0, (LPARAM)v);
 }
 
+static bool g_loginDel = false;   // true：登入時一併申請 delete_repo 權限
 static void Login(wstring gh) {
     g_logging = true;
     Log(L"啟動 GitHub 登入…");
@@ -475,7 +476,7 @@ static void Login(wstring gh) {
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
     si.hStdOutput = outW; si.hStdError = outW; si.hStdInput = inR;
     PROCESS_INFORMATION pi{};
-    wstring c = Q(gh) + L" auth login -h github.com -p https -w";
+    wstring c = Q(gh) + L" auth login -h github.com -p https -w" + (g_loginDel ? L" -s delete_repo" : L"");
     BOOL ok = CreateProcessW(0, c.data(), 0, 0, TRUE, CREATE_NO_WINDOW, 0, 0, &si, &pi);
     CloseHandle(outW); CloseHandle(inR);
     if (!ok) { CloseHandle(outR); CloseHandle(inW); Log(L"無法啟動 gh，請檢查設定頁的 gh 路徑"); g_logging = false; return; }
@@ -594,17 +595,19 @@ static void ApplyJobs(wstring gh, std::vector<RepoJob> todo) {
 
 // 刪除 GitHub 專案（不可復原）；需 gh 的 delete_repo 權限。結束後重新載入清單並解除忙碌
 static void DeleteJobs(wstring gh, std::vector<wstring> names) {
+    int fail = 0; bool scope = false;
     for (auto& cur : names) {
         std::string o; TokGuard g(TokForRepo(gh, cur));
         Log(L"▶ 刪除專案：" + cur + L"…");
         int rc = Run(Q(gh) + L" repo delete " + Q(cur) + L" --yes", &o);
         if (rc) {
-            wstring e = FromU8(o); Log(L"✘ 刪除失敗：" + e);
-            if (e.find(L"delete_repo") != wstring::npos) Log(L"  缺少 delete_repo 權限，請在終端機執行：gh auth refresh -h github.com -s delete_repo");
+            wstring e = FromU8(o); Log(L"✘ 刪除失敗：" + e); fail++;
+            if (e.find(L"delete_repo") != wstring::npos) { scope = true; Log(L"  缺少 delete_repo 權限，可在提示視窗選擇現在授權"); }
         } else Log(L"✔ 已刪除：" + cur);
     }
     ListRepos(gh);
     PostMessageW(hMain, WM_DONE, 0, 0);
+    PostMessageW(hMain, WM_APP + 21, (WPARAM)(names.size() - fail) | ((WPARAM)fail << 16), scope);   // 結果摘要
 }
 
 // 專案名稱就地編輯（雙擊名稱格）：Enter/失焦＝暫存，Esc＝取消；按「設定」才實際改名
@@ -1247,6 +1250,15 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break; }
         }
         return 0;
+    case WM_APP + 21: {   // 刪除結果摘要
+        int ok = (int)(w & 0xFFFF), fail = (int)(w >> 16);
+        if (!fail) { MessageBoxW(h, (L"已刪除 " + std::to_wstring(ok) + L" 個專案。").c_str(), L"刪除專案", MB_ICONINFORMATION); return 0; }
+        wstring mt = L"刪除失敗 " + std::to_wstring(fail) + L" 個、成功 " + std::to_wstring(ok) + L" 個。詳見「執行記錄」。";
+        if (l) {
+            mt += L"\n\n原因：目前登入的 gh 授權缺少 delete_repo 權限。\n要現在授權嗎？（會開啟瀏覽器，請輸入顯示的驗證碼並同意）";
+            if (MessageBoxW(h, mt.c_str(), L"刪除專案", MB_YESNO | MB_ICONWARNING) == IDYES) { g_loginDel = true; std::thread([gh = GetText(hGh)] { Login(gh); g_loginDel = false; }).detach(); }
+        } else MessageBoxW(h, mt.c_str(), L"刪除專案", MB_ICONERROR);
+        return 0; }
     case WM_APP + 20:   // 記錄框首次顯示常不繪製：重新隱藏再顯示一次即正常
         if (TabCtrl_GetCurSel(hTab) == 2) { ShowWindow(hLog, SW_HIDE); ShowWindow(hLog, SW_SHOW); }
         RedrawWindow(hLog, 0, 0, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_UPDATENOW); return 0;

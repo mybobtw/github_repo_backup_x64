@@ -188,3 +188,7 @@
 - 專案備份頁新增深紅「刪除專案」鈕（`IDC_DEL`）：刪除已勾選專案（`gh repo delete <owner/repo> --yes`，以該專案所屬帳號的 token 執行），兩次確認（預設「否」），執行期間 `SetBusy` 鎖住其他操作，完成後重新載入清單。缺 `delete_repo` 權限時於記錄提示補授權指令。尚未對真實專案實測刪除。
 - 單一執行個體：mutex 改為 `Local\github_repo_backup_x64_SingleInstance`，重複開啟時跳出提示、並喚回既有視窗（含系統匣）；已以兩次啟動驗證第二個不會建立主視窗。
 - 建置腳本由 `build.ps1` 改為 `build.bat`（cmd，不使用 PowerShell）；版本號取自系統日期，日期格式須為 年/月/日。
+
+## 32. 刪除專案：結果提示與 delete_repo 授權
+- 問題：未授權 `delete_repo` 時刪除失敗（HTTP 403），但結果只寫在「執行記錄」頁，專案備份頁看不到，且清單看起來沒變。
+- 修正：刪除結束後跳出摘要視窗（成功／失敗數）；若缺 `delete_repo`，詢問是否現在授權，同意則以 `gh auth login -s delete_repo`（瀏覽器驗證碼流程，與「登入 GitHub」相同）取得權限。授權後需重新按「刪除專案」。尚未實測授權後的真實刪除。
