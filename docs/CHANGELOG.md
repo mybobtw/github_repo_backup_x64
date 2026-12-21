@@ -104,7 +104,7 @@
 
 ### 2. 重新編譯與 PE 標頭驗證
 
-- **執行指令**：`powershell -File build.ps1`
+- **執行指令**：`build.bat`
 - **產出檔案**：`build\github_backup_x64.exe`、`build\github_backup_x64.exe.manifest`（列於 `.gitignore`，不納入版控）
 - **驗證結果**：
   - 編譯退出碼 `0`，`/W4` 層級下為 0 警告、0 錯誤。
@@ -183,3 +183,8 @@
 
 ## 30. 執行記錄頁的「停止備份」
 - 「執行記錄」頁左下新增紅色「停止備份」鈕（`IDC_STOP2`），與專案備份頁的「停止」同功能（`g_stop`），僅備份進行中可按，開始備份切到記錄頁後可直接停止。記錄框高度相應縮短。
+
+## 31. 刪除專案、單一執行個體防呆、改用 build.bat
+- 專案備份頁新增深紅「刪除專案」鈕（`IDC_DEL`）：刪除已勾選專案（`gh repo delete <owner/repo> --yes`，以該專案所屬帳號的 token 執行），兩次確認（預設「否」），執行期間 `SetBusy` 鎖住其他操作，完成後重新載入清單。缺 `delete_repo` 權限時於記錄提示補授權指令。尚未對真實專案實測刪除。
+- 單一執行個體：mutex 改為 `Local\github_repo_backup_x64_SingleInstance`，重複開啟時跳出提示、並喚回既有視窗（含系統匣）；已以兩次啟動驗證第二個不會建立主視窗。
+- 建置腳本由 `build.ps1` 改為 `build.bat`（cmd，不使用 PowerShell）；版本號取自系統日期，日期格式須為 年/月/日。

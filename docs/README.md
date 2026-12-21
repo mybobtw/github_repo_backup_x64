@@ -7,6 +7,7 @@
 
 ## 功能
 
+- 「刪除專案」鈕（深紅）：勾選專案後永久刪除 GitHub 倉庫，需兩次確認（預設「否」），且 `gh` 需有 `delete_repo` 權限（缺少時記錄會提示 `gh auth refresh -h github.com -s delete_repo`）。程式只允許單一執行個體，重複開啟會提示並喚回既有視窗；建置與程式皆不使用 PowerShell。
 - 列出你帳號下的專案（含私人專案），有標題列：「序號」「專案名稱」「開啟網頁」（點一下開啟該倉庫頁面）「公開狀態」（公開／私人／內部），可勾選、全選、全不選，點「專案名稱」「公開狀態」標題可排序。公開狀態以勾選框呈現（☑ 公開／☐ 私人），可雙擊專案名稱改名；變更先暫存（黃底），按「設定」鈕並確認後才實際套用（改為公開時另有警告）。需要 `gh` 授權帳號有該倉庫的管理權限。有格線，公開狀態依顏色區分（公開紅、私人綠、內部藍）。
 - 備份檔名：`YYYYMMDD_HHMMSS_專案名稱.7z`，例如 `20261213_095251_my-repo.7z`。每次備份都是新檔，不會覆蓋。
 - 每個專案只保留最新 N 份備份（預設 7，可在設定頁調整），超過的舊檔在備份成功後自動刪除；只會刪除檔名完全符合 `YYYYMMDD_HHMMSS_專案名稱.7z`（或舊格式 `YYYYMMDD_專案名稱.7z`）的檔案。
@@ -62,10 +63,10 @@
 需要 Visual Studio Build Tools 2022（C++ 桌面開發工作負載）。
 
 ```powershell
-powershell -File build.ps1
+build.bat
 ```
 
-`build.ps1` 內的 Visual Studio 路徑是寫死的（`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`），安裝位置不同請自行修改。輸出 `build\github_repo_backup_x64.exe`，使用靜態 C 執行階段，不需另裝 VC++ 可轉散發套件。
+`build.bat` 內的 Visual Studio 路徑是寫死的（`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`），安裝位置不同請自行修改。輸出 `build\github_repo_backup_x64.exe`，使用靜態 C 執行階段，不需另裝 VC++ 可轉散發套件。
 
 ## 注意
 

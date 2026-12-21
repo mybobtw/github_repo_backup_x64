@@ -31,7 +31,7 @@ enum {
     IDC_TAB = 100, IDC_LIST, IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP,
     IDC_OUT, IDC_GIT, IDC_GH, IDC_7Z, IDC_BROWSE, IDC_SAVE, IDC_LOG,
     IDC_LBL1, IDC_LBL2, IDC_LBL3, IDC_LBL4, IDC_LOGO, IDC_LOGIN, IDC_AUTH, IDC_CHECK, IDC_LBL5, IDC_DAYS,
-    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z, IDC_SCH_SAVE, IDC_CR_L1, IDC_CR_V1, IDC_CR_L2, IDC_CR_V2, IDC_CR_L3, IDC_CR_V3, IDC_CR_PIC, IDC_VIS_SET, IDC_HIST_DEL, IDC_HIST_ALL, IDC_HIST_NONE, IDC_STOP2
+    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z, IDC_SCH_SAVE, IDC_CR_L1, IDC_CR_V1, IDC_CR_L2, IDC_CR_V2, IDC_CR_L3, IDC_CR_V3, IDC_CR_PIC, IDC_VIS_SET, IDC_HIST_DEL, IDC_HIST_ALL, IDC_HIST_NONE, IDC_STOP2, IDC_DEL
 };
 std::atomic<bool> g_authOk{ false }, g_logging{ false };
 std::atomic<long long> g_authTime{ 0 };            // 授權時間（Unix 秒），存於 XML
@@ -50,7 +50,7 @@ const COLORREF C_TAB[7] = { RGB(33, 110, 200), RGB(40, 150, 80), RGB(215, 120, 2
 struct BtnColor { int id; COLORREF c; };
 const BtnColor C_BTN[] = {
     { IDC_REFRESH, RGB(33, 110, 200) }, { IDC_ALL, RGB(0, 150, 160) }, { IDC_NONE, RGB(110, 120, 130) },
-    { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) }, { IDC_STOP2, RGB(200, 50, 50) },    { IDC_VIS_SET, RGB(225, 120, 20) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
+    { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) }, { IDC_STOP2, RGB(200, 50, 50) },    { IDC_VIS_SET, RGB(225, 120, 20) },    { IDC_DEL, RGB(150, 20, 40) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
     { IDC_HIST_REFRESH, RGB(190, 60, 70) }, { IDC_HIST_OPEN, RGB(110, 120, 130) }, { IDC_HIST_DEL, RGB(170, 90, 20) }, { IDC_HIST_ALL, RGB(0, 150, 160) }, { IDC_HIST_NONE, RGB(110, 120, 130) },
     { IDC_BROWSE, RGB(130, 70, 170) }, { IDC_BROWSE_GIT, RGB(130, 70, 170) }, { IDC_BROWSE_GH, RGB(130, 70, 170) }, { IDC_BROWSE_7Z, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) }, { IDC_SCH_SAVE, RGB(215, 120, 20) },
 };
@@ -592,6 +592,21 @@ static void ApplyJobs(wstring gh, std::vector<RepoJob> todo) {
     ListRepos(gh);
 }
 
+// 刪除 GitHub 專案（不可復原）；需 gh 的 delete_repo 權限。結束後重新載入清單並解除忙碌
+static void DeleteJobs(wstring gh, std::vector<wstring> names) {
+    for (auto& cur : names) {
+        std::string o; TokGuard g(TokForRepo(gh, cur));
+        Log(L"▶ 刪除專案：" + cur + L"…");
+        int rc = Run(Q(gh) + L" repo delete " + Q(cur) + L" --yes", &o);
+        if (rc) {
+            wstring e = FromU8(o); Log(L"✘ 刪除失敗：" + e);
+            if (e.find(L"delete_repo") != wstring::npos) Log(L"  缺少 delete_repo 權限，請在終端機執行：gh auth refresh -h github.com -s delete_repo");
+        } else Log(L"✔ 已刪除：" + cur);
+    }
+    ListRepos(gh);
+    PostMessageW(hMain, WM_DONE, 0, 0);
+}
+
 // 專案名稱就地編輯（雙擊名稱格）：Enter/失焦＝暫存，Esc＝取消；按「設定」才實際改名
 static HWND g_ed; static int g_edItem = -1;
 static void EditDone(bool ok) {
@@ -770,8 +785,8 @@ static void Layout() {
     MoveWindow(hList, x, y, w, H - y - 70, TRUE);
     ListView_SetColumnWidth(hList, 0, 80); ListView_SetColumnWidth(hList, 2, 160); ListView_SetColumnWidth(hList, 3, 190); ListView_SetColumnWidth(hList, 1, max(100, w - 80 - 160 - 190 - 24));
     int by = H - 56, bw = 96;
-    int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP, IDC_VIS_SET };
-    for (int i = 0; i < 6; i++) MoveWindow(GetDlgItem(hMain, ids[i]), x + i * (bw + 8), by, bw, 32, TRUE);
+    int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP, IDC_VIS_SET, IDC_DEL };
+    for (int i = 0; i < 7; i++) MoveWindow(GetDlgItem(hMain, ids[i]), x + i * (bw + 8), by, bw, 32, TRUE);
     // 設定頁
     struct { int lbl, ed; } rows[] = { { IDC_LBL1, IDC_OUT }, { IDC_LBL2, IDC_GIT }, { IDC_LBL3, IDC_GH }, { IDC_LBL4, IDC_7Z }, { IDC_LBL5, IDC_DAYS }, { IDC_LBL6, IDC_KEEP } };
     for (int i = 0; i < 6; i++) {
@@ -827,6 +842,7 @@ static void SetBusy(bool b) {
     EnableWindow(GetDlgItem(hMain, IDC_START), !b);
     EnableWindow(GetDlgItem(hMain, IDC_REFRESH), !b);
     EnableWindow(GetDlgItem(hMain, IDC_VIS_SET), !b);
+    EnableWindow(GetDlgItem(hMain, IDC_DEL), !b);
     EnableWindow(GetDlgItem(hMain, IDC_STOP), b);
     EnableWindow(GetDlgItem(hMain, IDC_STOP2), b);
 }
@@ -997,7 +1013,7 @@ static void Create() {
     LVCOLUMNW c3{ LVCF_WIDTH | LVCF_TEXT, 0, 200, (LPWSTR)L"公開狀態（勾選＝公開）" }; ListView_InsertColumn(hList, 3, &c3);
     g_pg[0] = { hList };
     const struct { int id; const wchar_t* t; } bt[] = { { IDC_REFRESH, L"重新整理" }, { IDC_ALL, L"全選" }, { IDC_NONE, L"全不選" },
-                                                          { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" }, { IDC_VIS_SET, L"設定" } };
+                                                          { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" }, { IDC_VIS_SET, L"設定" }, { IDC_DEL, L"刪除專案" } };
     for (auto& b : bt) g_pg[0].push_back(Mk(L"BUTTON", b.t, BS_OWNERDRAW | WS_TABSTOP, b.id));
     const struct { int id; const wchar_t* t; } lb[] = { { IDC_LBL1, L"備份資料夾" }, { IDC_LBL2, L"git 路徑" }, { IDC_LBL3, L"gh 路徑" }, { IDC_LBL4, L"7z 路徑" }, { IDC_LBL5, L"授權有效天數" }, { IDC_LBL6, L"保留備份份數" } };
     for (auto& l : lb) g_pg[1].push_back(Mk(L"STATIC", l.t, 0, l.id));
@@ -1203,6 +1219,17 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             g_checked = CheckedNames();   // 重新載入後保留勾選（改名者換成新名稱）
             for (auto& c : g_checked) for (auto& t : todo) if (c == t.name) c = t.newName;
             std::thread(ApplyJobs, GetText(hGh), todo).detach(); break; }
+        case IDC_DEL: {
+            if (g_run) { MessageBoxW(h, L"作業進行中，請稍候再操作。", L"提示", MB_ICONINFORMATION); break; }
+            if (g_ed) EditDone(true);
+            std::vector<wstring> del; wstring list;
+            for (int i = 0, n = ListView_GetItemCount(hList); i < n && (size_t)i < g_nameOrig.size(); i++)
+                if (ListView_GetCheckState(hList, i)) { del.push_back(g_nameOrig[i]); list += L"\n    " + g_nameOrig[i]; }
+            if (del.empty()) { MessageBoxW(h, L"請先勾選要刪除的專案。", L"提示", MB_ICONINFORMATION); break; }
+            if (MessageBoxW(h, (L"即將從 GitHub 永久刪除以下專案：\n" + list + L"\n\n刪除後無法復原（含原始碼、議題、發行版）。\n建議先備份。\n\n確定要刪除嗎？").c_str(), L"刪除專案", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) break;
+            if (MessageBoxW(h, (L"最後確認：永久刪除 " + std::to_wstring(del.size()) + L" 個專案，無法復原。\n\n仍要執行？").c_str(), L"刪除專案", MB_YESNO | MB_ICONSTOP | MB_DEFBUTTON2) != IDYES) break;
+            g_checked.clear(); g_stop = false; SetBusy(true);
+            std::thread(DeleteJobs, GetText(hGh), del).detach(); break; }
         case IDC_STOP: case IDC_STOP2: g_stop = true; Log(L"停止中…"); break;
         case IDC_SAVE: case IDC_SCH_SAVE: SaveSettings(); MessageBoxW(h, L"設定已儲存。", L"提示", MB_ICONINFORMATION); break;
         case IDC_BROWSE_GIT: case IDC_BROWSE_GH: case IDC_BROWSE_7Z: {   // 選擇執行檔
@@ -1312,9 +1339,13 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR cmd, int show) {
-    CreateMutexW(0, TRUE, L"github_repo_backup_x64_SingleInstance");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {   // 已在執行：喚回既有視窗
-        if (HWND e = FindWindowW(L"github_repo_backup_x64", 0)) PostMessageW(e, WM_TRAY, 0, WM_LBUTTONDBLCLK);
+    HANDLE hMtx = CreateMutexW(0, TRUE, L"Local\\github_repo_backup_x64_SingleInstance");
+    if (!hMtx || GetLastError() == ERROR_ALREADY_EXISTS) {   // 已在執行：不可同時開啟，喚回既有視窗
+        if (HWND e = FindWindowW(L"github_repo_backup_x64", 0)) {
+            PostMessageW(e, WM_TRAY, 0, WM_LBUTTONDBLCLK);
+            if (IsWindowVisible(e)) { if (IsIconic(e)) ShowWindow(e, SW_RESTORE); SetForegroundWindow(e); }
+        }
+        MessageBoxW(0, L"程式已在執行中，不可同時開啟多個。\n已為你切換到既有視窗（若在系統匣，請從系統匣開啟）。", L"GitHub 專案備份工具", MB_ICONINFORMATION | MB_TOPMOST);
         return 0;
     }
     wchar_t p[MAX_PATH]; GetModuleFileNameW(0, p, MAX_PATH);

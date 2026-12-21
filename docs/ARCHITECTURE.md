@@ -11,8 +11,8 @@
 | 檔案 / 目錄 | 用途說明 |
 | --- | --- |
 | `main.cpp` | 核心程式（1239 行），涵蓋 Win32 UI、XML 設定、外部程式呼叫、備份與排程邏輯 |
-| `build.ps1` | MSVC 建置腳本，編譯 `app.rc` 與 `main.cpp` 產出獨立執行檔 |
-| `app.rc` | 資源腳本，嵌入圖示資源 `1 ICON "github-one.ico"`、logo 點陣圖 `2 BITMAP "bob-logo.bmp"` 與 `VERSIONINFO` 版本資源（引入由 `build.ps1` 產生的 `version.h`） |
+| `build.bat` | MSVC 建置腳本，編譯 `app.rc` 與 `main.cpp` 產出獨立執行檔 |
+| `app.rc` | 資源腳本，嵌入圖示資源 `1 ICON "github-one.ico"`、logo 點陣圖 `2 BITMAP "bob-logo.bmp"` 與 `VERSIONINFO` 版本資源（引入由 `build.bat` 產生的 `version.h`） |
 | `bob-logo.bmp` | 版權頁 bob.tw logo（220x220，背景已轉為視窗底色 RGB 240,240,240），由 `app.rc` 以 `2 BITMAP` 內嵌；原圖 `Bob.tw-logo.webp` 不在倉庫內 |
 | `github-one.ico` / `github-one_github-one.svg` | 應用程式圖示與原始向量圖 |
 | `build\github_repo_backup_x64.exe` | 建置產出的執行檔（列於 `.gitignore`） |
@@ -26,7 +26,7 @@
 
 ## 2. 建置與相依關係
 
-透過 `build.ps1` 使用 Visual Studio 2022 Build Tools（`vcvars64.bat`）編譯：
+透過 `build.bat` 使用 Visual Studio 2022 Build Tools（`vcvars64.bat`）編譯：
 
 0. 建置前產生 `version.h`：`BUILD_VER_STR`（`YYYYMMDD_HHMMSS`）與 `BUILD_VER_NUM`（`年,月日,時分,秒`），建置後刪除（列於 `.gitignore`）。
 1. `rc /nologo app.rc` 編譯圖示與版本資源 `app.res`。
