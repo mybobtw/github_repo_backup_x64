@@ -10,7 +10,7 @@
 
 | 檔案 / 目錄 | 用途說明 |
 | --- | --- |
-| `main.cpp` | 核心程式（約 1380 行），涵蓋 Win32 UI、XML 設定、外部程式呼叫、備份與排程邏輯 |
+| `main.cpp` | 核心程式（約 1450 行），涵蓋 Win32 UI、XML 設定、外部程式呼叫、備份與排程邏輯 |
 | `build.bat` | MSVC 建置腳本，編譯 `app.rc` 與 `main.cpp` 產出獨立執行檔 |
 | `app.rc` | 資源腳本，嵌入圖示資源 `1 ICON "github-one.ico"`、logo 點陣圖 `2 BITMAP "bob-logo.bmp"` 與 `VERSIONINFO` 版本資源（引入由 `build.bat` 產生的 `version.h`） |
 | `bob-logo.bmp` | 版權頁 bob.tw logo（220x220，背景已轉為視窗底色 RGB 240,240,240），由 `app.rc` 以 `2 BITMAP` 內嵌；原圖 `Bob.tw-logo.webp` 不在倉庫內 |
