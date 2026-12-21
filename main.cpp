@@ -14,6 +14,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <map>
 #include <algorithm>
 #include <functional>
 #include <array>
@@ -31,7 +32,7 @@ enum {
     IDC_TAB = 100, IDC_LIST, IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP,
     IDC_OUT, IDC_GIT, IDC_GH, IDC_7Z, IDC_BROWSE, IDC_SAVE, IDC_LOG,
     IDC_LBL1, IDC_LBL2, IDC_LBL3, IDC_LBL4, IDC_LOGO, IDC_LOGIN, IDC_AUTH, IDC_CHECK, IDC_LBL5, IDC_DAYS,
-    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z, IDC_SCH_SAVE, IDC_CR_L1, IDC_CR_V1, IDC_CR_L2, IDC_CR_V2, IDC_CR_L3, IDC_CR_V3, IDC_CR_PIC, IDC_VIS_SET, IDC_HIST_DEL, IDC_HIST_ALL, IDC_HIST_NONE, IDC_STOP2, IDC_DEL
+    IDC_SCH_EN, IDC_SCH_FREQ, IDC_SCH_DAY, IDC_SCH_TIME, IDC_SCH_L1, IDC_SCH_L2, IDC_SCH_L3, IDC_SCH_NEXT, IDC_SCH_NOTE, IDC_SCH_NOW, IDC_AUTOSTART, IDC_LBL6, IDC_KEEP, IDC_ENV_LIST, IDC_ENV_REFRESH, IDC_HIST_LIST, IDC_HIST_REFRESH, IDC_HIST_OPEN, IDC_BROWSE_GIT, IDC_BROWSE_GH, IDC_BROWSE_7Z, IDC_SCH_SAVE, IDC_CR_L1, IDC_CR_V1, IDC_CR_L2, IDC_CR_V2, IDC_CR_L3, IDC_CR_V3, IDC_CR_PIC, IDC_VIS_SET, IDC_HIST_DEL, IDC_HIST_ALL, IDC_HIST_NONE, IDC_STOP2, IDC_DEL, IDC_REL
 };
 std::atomic<bool> g_authOk{ false }, g_logging{ false };
 std::atomic<long long> g_authTime{ 0 };            // 授權時間（Unix 秒），存於 XML
@@ -50,7 +51,7 @@ const COLORREF C_TAB[7] = { RGB(33, 110, 200), RGB(40, 150, 80), RGB(215, 120, 2
 struct BtnColor { int id; COLORREF c; };
 const BtnColor C_BTN[] = {
     { IDC_REFRESH, RGB(33, 110, 200) }, { IDC_ALL, RGB(0, 150, 160) }, { IDC_NONE, RGB(110, 120, 130) },
-    { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) }, { IDC_STOP2, RGB(200, 50, 50) },    { IDC_VIS_SET, RGB(225, 120, 20) },    { IDC_DEL, RGB(150, 20, 40) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
+    { IDC_START, RGB(40, 150, 80) },    { IDC_STOP, RGB(200, 50, 50) }, { IDC_STOP2, RGB(200, 50, 50) },    { IDC_VIS_SET, RGB(225, 120, 20) },    { IDC_DEL, RGB(150, 20, 40) },    { IDC_REL, RGB(0, 110, 170) },    { IDC_LOGIN, RGB(200, 60, 130) },    { IDC_CHECK, RGB(0, 150, 160) },   { IDC_ENV_REFRESH, RGB(0, 150, 160) },   { IDC_SCH_NOW, RGB(150, 70, 160) },
     { IDC_HIST_REFRESH, RGB(190, 60, 70) }, { IDC_HIST_OPEN, RGB(110, 120, 130) }, { IDC_HIST_DEL, RGB(170, 90, 20) }, { IDC_HIST_ALL, RGB(0, 150, 160) }, { IDC_HIST_NONE, RGB(110, 120, 130) },
     { IDC_BROWSE, RGB(130, 70, 170) }, { IDC_BROWSE_GIT, RGB(130, 70, 170) }, { IDC_BROWSE_GH, RGB(130, 70, 170) }, { IDC_BROWSE_7Z, RGB(130, 70, 170) },  { IDC_SAVE, RGB(215, 120, 20) }, { IDC_SCH_SAVE, RGB(215, 120, 20) },
 };
@@ -435,15 +436,41 @@ static void EnvScan(wstring gh, wstring git, wstring z, wstring out) {
 }
 static void StartEnvScan() { std::thread(EnvScan, GetText(hGh), GetText(hGit), GetText(h7z), GetText(hOut)).detach(); }
 
+// 查詢各專案最新 Release 的執行檔（.exe/.msi），逐一回報到主畫面「Release 執行檔」欄
+static void RelScan(wstring gh, std::vector<wstring> all, std::vector<wstring> rels) {
+    int nExe = 0;
+    for (auto& row : all) {
+        wstring full = row.substr(0, row.find(L'\t')), res = L"無 Release";
+        if (std::find(rels.begin(), rels.end(), full) != rels.end()) {
+            std::string o; TokGuard g(TokForRepo(gh, full));
+            int rc = Run(Q(gh) + L" release view -R " + Q(full) + L" --json assets --jq \".assets[].name\"", &o);
+            if (rc) res = L"（查詢失敗）";
+            else {
+                std::vector<wstring> ex; std::istringstream is(o); std::string ln;
+                while (std::getline(is, ln)) {
+                    while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back();
+                    wstring n = FromU8(ln), lo = n; for (auto& ch : lo) ch = (wchar_t)towlower(ch);
+                    auto ends = [&](const wchar_t* e) { size_t k = wcslen(e); return lo.size() >= k && lo.compare(lo.size() - k, k, e) == 0; };
+                    if (ends(L".exe") || ends(L".msi")) ex.push_back(n);
+                }
+                res = ex.empty() ? L"無執行檔" : L"有：" + ex[0] + (ex.size() > 1 ? L" 等 " + std::to_wstring(ex.size()) + L" 個" : L"");
+            }
+        }
+        if (res.compare(0, 2, L"有：") == 0) nExe++;
+        PostMessageW(hMain, WM_APP + 22, 0, (LPARAM)new wstring(full + L"\t" + res));
+    }
+    Log(L"Release 執行檔查詢完成：" + std::to_wstring(nExe) + L" 個專案有執行檔");
+}
+
 static void ListRepos(wstring gh) {
     auto accts = Accts();
     if (accts.empty()) accts.push_back(L"");   // 無帳號資訊：沿用 gh 目前帳號（會得到未登入錯誤）
-    auto* v = new std::vector<wstring>; int okAcc = 0;
+    auto* v = new std::vector<wstring>; int okAcc = 0; std::vector<wstring> rels;
     for (auto& a : accts) {
         wstring tok = a.empty() ? L"" : AcctToken(gh, a);
         if (!a.empty() && tok.empty()) { Log(L"取得帳號 " + a + L" 的授權失敗，略過"); continue; }
         std::string out; int rc;
-        { TokGuard g(tok); rc = Run(Q(gh) + L" repo list --limit 1000 --json nameWithOwner,visibility --jq \".[]|[.nameWithOwner,.visibility]|@tsv\"", &out); }
+        { TokGuard g(tok); rc = Run(Q(gh) + L" repo list --limit 1000 --json nameWithOwner,visibility,latestRelease --jq \".[]|[.nameWithOwner,.visibility,(.latestRelease.tagName // \\\"\\\")]|@tsv\"", &out); }
         if (rc != 0) { Log(L"取得專案失敗" + (a.empty() ? L"（請先執行 gh auth login）" : L"（帳號 " + a + L"）") + L"：" + FromU8(out)); continue; }
         okAcc++;
         std::istringstream is(out); std::string line;
@@ -454,6 +481,7 @@ static void ListRepos(wstring gh) {
             size_t t = w.find(L'\t');
             wstring vis = t == wstring::npos ? L"" : w.substr(t + 1);
             wstring name = w.substr(0, t);
+            size_t t2 = vis.find(L'\t'); if (t2 != wstring::npos) { if (vis.size() > t2 + 1) rels.push_back(name); vis.resize(t2); }   // 第三欄有值＝有 Release
             for (auto& ch : vis) ch = (wchar_t)towlower(ch);
             vis = vis == L"public" ? L"公開" : vis == L"private" ? L"私人" : vis == L"internal" ? L"內部" : vis;
             v->push_back(name + L"\t" + vis);
@@ -461,7 +489,9 @@ static void ListRepos(wstring gh) {
     }
     if (!okAcc) { delete v; PostMessageW(hMain, WM_REPOS, 0, 0); return; }
     Log(L"已取得 " + std::to_wstring(v->size()) + L" 個專案（" + std::to_wstring(okAcc) + L" 個帳號）");
+    auto copy = *v;
     PostMessageW(hMain, WM_REPOS, 0, (LPARAM)v);
+    std::thread(RelScan, gh, copy, rels).detach();   // 背景查詢各專案最新 Release 是否有執行檔
 }
 
 static bool g_loginDel = false;   // true：登入時一併申請 delete_repo 權限
@@ -571,6 +601,7 @@ static wstring VisCell(size_t i) {
     const wstring& v = g_visNew[i];
     if (v == L"公開") return L"☑ 公開"; if (v == L"私人") return L"☐ 私人"; return v;
 }
+static std::map<wstring, wstring> g_rel;   // 專案全名 → Release 執行檔摘要（空＝尚未查詢）
 static std::vector<wstring> g_nameOrig, g_nameNew;   // 專案全名（owner/repo）：原值 / 待套用值
 struct RepoJob { wstring name, newName, vis; };   // vis 為空＝不變更公開狀態；newName 與 name 相同＝不改名
 // 逐一套用公開狀態與改名（先改公開狀態，再改名）；完成後重新載入清單
@@ -609,6 +640,22 @@ static void DeleteJobs(wstring gh, std::vector<wstring> names) {
     ListRepos(gh);
     PostMessageW(hMain, WM_DONE, 0, 0);
     PostMessageW(hMain, WM_APP + 21, (WPARAM)(names.size() - fail) | ((WPARAM)fail << 16), scope);   // 結果摘要
+}
+
+// 下載各專案最新 Release 的 .exe/.msi 到 <dir>\<repo>\；結束後解除忙碌
+static void RelDownload(wstring gh, std::vector<wstring> names, wstring dir) {
+    int ok = 0, fail = 0;
+    for (auto& full : names) {
+        if (g_stop) { Log(L"已停止"); break; }
+        std::error_code ec; wstring to = dir + L"\\" + full.substr(full.find(L'/') + 1); fs::create_directories(to, ec);
+        std::string o; TokGuard g(TokForRepo(gh, full));
+        Log(L"▶ " + full + L"：下載中…");
+        int rc = Run(Q(gh) + L" release download -R " + Q(full) + L" -D " + Q(to) + L" -p \"*.exe\" -p \"*.msi\" --clobber", &o, 3600000, true);
+        if (rc == -3) { Log(L"已停止"); break; }
+        if (rc) { Log(L"✘ 下載失敗：" + FromU8(o)); fail++; } else { Log(L"✔ 已下載：" + to); ok++; }
+    }
+    Log(L"下載結束：成功 " + std::to_wstring(ok) + L"、失敗 " + std::to_wstring(fail));
+    PostMessageW(hMain, WM_DONE, 0, 0);
 }
 
 // 專案名稱就地編輯（雙擊名稱格）：Enter/失焦＝暫存，Esc＝取消；按「設定」才實際改名
@@ -661,10 +708,11 @@ static void SortRepos() {
         ListView_SetItemText(hList, (int)i, 1, (LPWSTR)g_nameNew[i].c_str());
         ListView_SetItemText(hList, (int)i, 2, (LPWSTR)L"開啟網頁");
         ListView_SetItemText(hList, (int)i, 3, (LPWSTR)cell.c_str());
+        ListView_SetItemText(hList, (int)i, 4, (LPWSTR)g_rel[g_nameOrig[i]].c_str());
         ListView_SetCheckState(hList, (int)i, ck[i]);
     }
     HWND hd = ListView_GetHeader(hList);
-    for (int c = 0; c < 4; c++) {
+    for (int c = 0; c < 5; c++) {
         HDITEMW hi{ HDI_FORMAT }; Header_GetItem(hd, c, &hi);
         hi.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN); if (c == g_rCol) hi.fmt |= g_rAsc ? HDF_SORTUP : HDF_SORTDOWN;
         Header_SetItem(hd, c, &hi);
@@ -787,10 +835,10 @@ static void Layout() {
     MoveWindow(GetDlgItem(hMain, IDC_LOGO), W - 20 - 24, 12, 24, 24, TRUE);
     int x = 20, y = 52, w = W - 40;
     MoveWindow(hList, x, y, w, H - y - 70, TRUE);
-    ListView_SetColumnWidth(hList, 0, 80); ListView_SetColumnWidth(hList, 2, 160); ListView_SetColumnWidth(hList, 3, 190); ListView_SetColumnWidth(hList, 1, max(100, w - 80 - 160 - 190 - 24));
+    ListView_SetColumnWidth(hList, 0, 80); ListView_SetColumnWidth(hList, 2, 110); ListView_SetColumnWidth(hList, 3, 190); ListView_SetColumnWidth(hList, 4, 220); ListView_SetColumnWidth(hList, 1, max(100, w - 80 - 110 - 190 - 220 - 24));
     int by = H - 56, bw = 96;
-    int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP, IDC_VIS_SET, IDC_DEL };
-    for (int i = 0; i < 7; i++) MoveWindow(GetDlgItem(hMain, ids[i]), x + i * (bw + 8), by, bw, 32, TRUE);
+    int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP, IDC_VIS_SET, IDC_DEL, IDC_REL };
+    for (int i = 0; i < 8; i++) MoveWindow(GetDlgItem(hMain, ids[i]), x + i * (bw + 8), by, i == 7 ? 130 : bw, 32, TRUE);
     // 設定頁
     struct { int lbl, ed; } rows[] = { { IDC_LBL1, IDC_OUT }, { IDC_LBL2, IDC_GIT }, { IDC_LBL3, IDC_GH }, { IDC_LBL4, IDC_7Z }, { IDC_LBL5, IDC_DAYS }, { IDC_LBL6, IDC_KEEP } };
     for (int i = 0; i < 6; i++) {
@@ -847,6 +895,7 @@ static void SetBusy(bool b) {
     EnableWindow(GetDlgItem(hMain, IDC_REFRESH), !b);
     EnableWindow(GetDlgItem(hMain, IDC_VIS_SET), !b);
     EnableWindow(GetDlgItem(hMain, IDC_DEL), !b);
+    EnableWindow(GetDlgItem(hMain, IDC_REL), !b);
     EnableWindow(GetDlgItem(hMain, IDC_STOP), b);
     EnableWindow(GetDlgItem(hMain, IDC_STOP2), b);
 }
@@ -1015,9 +1064,10 @@ static void Create() {
     LVCOLUMNW c1{ LVCF_WIDTH | LVCF_TEXT, 0, 430, (LPWSTR)L"專案名稱（雙擊改名）" }; ListView_InsertColumn(hList, 1, &c1);
     LVCOLUMNW c2{ LVCF_WIDTH | LVCF_TEXT, 0, 230, (LPWSTR)L"開啟網頁" }; ListView_InsertColumn(hList, 2, &c2);
     LVCOLUMNW c3{ LVCF_WIDTH | LVCF_TEXT, 0, 200, (LPWSTR)L"公開狀態（勾選＝公開）" }; ListView_InsertColumn(hList, 3, &c3);
+    LVCOLUMNW c4{ LVCF_WIDTH | LVCF_TEXT, 0, 220, (LPWSTR)L"Release 執行檔" }; ListView_InsertColumn(hList, 4, &c4);
     g_pg[0] = { hList };
     const struct { int id; const wchar_t* t; } bt[] = { { IDC_REFRESH, L"重新整理" }, { IDC_ALL, L"全選" }, { IDC_NONE, L"全不選" },
-                                                          { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" }, { IDC_VIS_SET, L"設定" }, { IDC_DEL, L"刪除專案" } };
+                                                          { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" }, { IDC_VIS_SET, L"設定" }, { IDC_DEL, L"刪除專案" }, { IDC_REL, L"下載 Release" } };
     for (auto& b : bt) g_pg[0].push_back(Mk(L"BUTTON", b.t, BS_OWNERDRAW | WS_TABSTOP, b.id));
     const struct { int id; const wchar_t* t; } lb[] = { { IDC_LBL1, L"備份資料夾" }, { IDC_LBL2, L"git 路徑" }, { IDC_LBL3, L"gh 路徑" }, { IDC_LBL4, L"7z 路徑" }, { IDC_LBL5, L"授權有效天數" }, { IDC_LBL6, L"保留備份份數" } };
     for (auto& l : lb) g_pg[1].push_back(Mk(L"STATIC", l.t, 0, l.id));
@@ -1120,7 +1170,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     }
                 }
                 if (cd->iSubItem == 1 && (size_t)cd->nmcd.dwItemSpec < g_nameNew.size() && g_nameNew[cd->nmcd.dwItemSpec] != g_nameOrig[cd->nmcd.dwItemSpec]) { cd->clrTextBk = RGB(255, 236, 170); cd->clrText = RGB(140, 80, 0); }
-                if (cd->iSubItem == 2) { cd->clrText = RGB(0, 70, 200); }   // 開啟網頁連結色
+                if (cd->iSubItem == 2) { cd->clrText = RGB(0, 70, 200); }
+                if (cd->iSubItem == 4 && (size_t)cd->nmcd.dwItemSpec < g_nameOrig.size() && g_rel[g_nameOrig[cd->nmcd.dwItemSpec]].compare(0, 2, L"有：") == 0) cd->clrText = RGB(0, 120, 60);   // 開啟網頁連結色
                 if (cd->iSubItem == 3 && (size_t)cd->nmcd.dwItemSpec < g_visNew.size()) {
                     size_t i = cd->nmcd.dwItemSpec; const wstring& v = g_visNew[i];
                     if (g_visNew[i] != g_visOrig[i]) { cd->clrTextBk = RGB(255, 236, 170); cd->clrText = RGB(140, 80, 0); }   // 待套用
@@ -1141,7 +1192,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             FillHistory(); return 0;
         }
         if (((NMHDR*)l)->idFrom == IDC_LIST && ((NMHDR*)l)->code == LVN_COLUMNCLICK) {   // 點標題排序，再點一次反向
-            int c = ((NMLISTVIEW*)l)->iSubItem; if (c < 1 || c == 2) return 0;
+            int c = ((NMLISTVIEW*)l)->iSubItem; if (c < 1 || c == 2 || c == 4) return 0;
             if (c == g_rCol) g_rAsc = !g_rAsc; else { g_rCol = c; g_rAsc = true; }
             SortRepos(); return 0;
         }
@@ -1236,6 +1287,17 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             TabCtrl_SetCurSel(hTab, 2); ShowPage(2);   // 切到執行記錄頁顯示刪除過程
             Log(L"開始刪除：共 " + std::to_wstring(del.size()) + L" 個專案");
             std::thread(DeleteJobs, GetText(hGh), del).detach(); break; }
+        case IDC_REL: {   // 由使用者決定是否下載已勾選專案的 Release 執行檔
+            if (g_run) { MessageBoxW(h, L"作業進行中，請稍候再操作。", L"提示", MB_ICONINFORMATION); break; }
+            std::vector<wstring> pick; wstring list;
+            for (int i = 0, n = ListView_GetItemCount(hList); i < n && (size_t)i < g_nameOrig.size(); i++)
+                if (ListView_GetCheckState(hList, i) && g_rel[g_nameOrig[i]].compare(0, 2, L"有：") == 0) { pick.push_back(g_nameOrig[i]); list += L"\n    " + g_nameOrig[i] + L"（" + g_rel[g_nameOrig[i]].substr(2) + L"）"; }
+            if (pick.empty()) { MessageBoxW(h, L"請先勾選「Release 執行檔」欄顯示「有」的專案。", L"提示", MB_ICONINFORMATION); break; }
+            wstring dir = GetText(hOut) + L"\\Release執行檔";
+            if (MessageBoxW(h, (L"要下載以下專案最新 Release 的執行檔嗎？\n" + list + L"\n\n存放位置：" + dir).c_str(), L"下載 Release", MB_YESNO | MB_ICONQUESTION) != IDYES) break;
+            g_stop = false; SetBusy(true); TabCtrl_SetCurSel(hTab, 2); ShowPage(2);
+            Log(L"開始下載 Release 執行檔：共 " + std::to_wstring(pick.size()) + L" 個專案");
+            std::thread(RelDownload, GetText(hGh), pick, dir).detach(); break; }
         case IDC_STOP: case IDC_STOP2: g_stop = true; Log(L"停止中…"); break;
         case IDC_SAVE: case IDC_SCH_SAVE: SaveSettings(); MessageBoxW(h, L"設定已儲存。", L"提示", MB_ICONINFORMATION); break;
         case IDC_BROWSE_GIT: case IDC_BROWSE_GH: case IDC_BROWSE_7Z: {   // 選擇執行檔
@@ -1253,6 +1315,11 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break; }
         }
         return 0;
+    case WM_APP + 22: {   // 某專案的 Release 執行檔查詢結果
+        auto* r = (wstring*)l; size_t t = r->find(L'\t'); wstring full = r->substr(0, t), res = r->substr(t + 1); delete r;
+        g_rel[full] = res;
+        for (size_t i = 0; i < g_nameOrig.size(); i++) if (g_nameOrig[i] == full) { ListView_SetItemText(hList, (int)i, 4, (LPWSTR)res.c_str()); break; }
+        return 0; }
     case WM_APP + 21: {   // 刪除結果摘要
         int ok = (int)(w & 0xFFFF), fail = (int)(w >> 16);
         if (!fail) { MessageBoxW(h, (L"已刪除 " + std::to_wstring(ok) + L" 個專案。").c_str(), L"刪除專案", MB_ICONINFORMATION); return 0; }
@@ -1281,6 +1348,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (v) {
             ListView_DeleteAllItems(hList);
             g_visOrig.clear(); g_nameOrig.clear(); if (g_ed) EditDone(false);
+            g_rel.clear();
             int i = 0;
             for (auto& row : *v) {
                 size_t t = row.find(L'\t');

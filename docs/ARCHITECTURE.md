@@ -146,6 +146,7 @@ flowchart TD
 - **記錄檔**：`Log()` 同時呼叫 `LogToFile()`，追加到 `<exe 資料夾>\logs\YYYYMMDD.log`（UTF-8，行首 `[HH:MM:SS]`，mutex 保護）。
 - **停止備份**：「執行記錄」頁的 `IDC_STOP2` 與專案頁的 `IDC_STOP` 同設 `g_stop`；`SetBusy()` 統一啟用／停用。
 - **開啟網頁欄**：清單第 3 欄，`NM_CLICK` 子項 2 以 `ShellExecuteW` 開 `https://github.com/<owner/repo>`。
+- **Release 執行檔**：`ListRepos` 取得 `latestRelease`，`RelScan` 背景查詢 assets（`.exe`/`.msi`），結果 `WM_APP + 22` → `g_rel` → 清單第 5 欄；`IDC_REL` 確認後由 `RelDownload` 以 `gh release download -p` 下載。
 - **刪除專案**：`IDC_DEL` → 兩次確認 → `SetBusy(true)`、切到「執行記錄」→ 背景 `DeleteJobs` 逐一執行 `gh repo delete <owner/repo> --yes` → 結束後 `ListRepos`、`WM_DONE`，並以 `WM_APP + 21` 回報摘要；缺 `delete_repo` 時可選擇以 `Login`（`g_loginDel`，加 `-s delete_repo`）授權。
 - **單一執行個體**：`wWinMain` 以 `Local\github_repo_backup_x64_SingleInstance` mutex 判斷，重複開啟時提示並喚回既有視窗。
 - **建置**：只用 `build.bat`（cmd），不使用 PowerShell。
