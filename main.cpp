@@ -697,6 +697,9 @@ static void SortRepos() {
     std::vector<bool> ck(n); for (size_t i = 0; i < n; i++) ck[i] = ListView_GetCheckState(hList, (int)i) != 0;
     auto rank = [&](size_t i) { const wstring& v = g_visNew[i]; return v == L"公開" ? 0 : v == L"私人" ? 1 : 2; };
     std::stable_sort(ix.begin(), ix.end(), [&](size_t a, size_t b) {
+        if (g_rCol == 4) {   // Release 執行檔：有 → 無執行檔 → 無 Release → 未查詢；同組依名稱
+            auto rr = [&](size_t i) { const wstring& r = g_rel[g_nameOrig[i]]; return r.compare(0, 2, L"有：") == 0 ? 0 : r == L"無執行檔" ? 1 : r == L"無 Release" ? 2 : 3; };
+            int d = rr(a) - rr(b); if (d) return g_rAsc ? d < 0 : d > 0; return _wcsicmp(g_nameNew[a].c_str(), g_nameNew[b].c_str()) < 0; }
         if (g_rCol == 3) { int d = rank(a) - rank(b); if (d) return g_rAsc ? d < 0 : d > 0; return _wcsicmp(g_nameNew[a].c_str(), g_nameNew[b].c_str()) < 0; }
         int d = _wcsicmp(g_nameNew[a].c_str(), g_nameNew[b].c_str()); return g_rAsc ? d < 0 : d > 0; });
     std::vector<wstring> no = g_nameOrig, nn = g_nameNew, vo = g_visOrig, vn = g_visNew; std::vector<bool> c2 = ck;
@@ -1192,7 +1195,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             FillHistory(); return 0;
         }
         if (((NMHDR*)l)->idFrom == IDC_LIST && ((NMHDR*)l)->code == LVN_COLUMNCLICK) {   // 點標題排序，再點一次反向
-            int c = ((NMLISTVIEW*)l)->iSubItem; if (c < 1 || c == 2 || c == 4) return 0;
+            int c = ((NMLISTVIEW*)l)->iSubItem; if (c < 1 || c == 2) return 0;
             if (c == g_rCol) g_rAsc = !g_rAsc; else { g_rCol = c; g_rAsc = true; }
             SortRepos(); return 0;
         }
@@ -1319,6 +1322,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         auto* r = (wstring*)l; size_t t = r->find(L'\t'); wstring full = r->substr(0, t), res = r->substr(t + 1); delete r;
         g_rel[full] = res;
         for (size_t i = 0; i < g_nameOrig.size(); i++) if (g_nameOrig[i] == full) { ListView_SetItemText(hList, (int)i, 4, (LPWSTR)res.c_str()); break; }
+        if (g_rCol == 4) SortRepos();   // 依此欄排序時，結果陸續到達就即時重排
         return 0; }
     case WM_APP + 21: {   // 刪除結果摘要
         int ok = (int)(w & 0xFFFF), fail = (int)(w >> 16);

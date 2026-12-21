@@ -197,4 +197,5 @@
 ## 33. Release 執行檔提示與手動下載
 - 備份本身不下載 Release（`gh repo clone` 只含倉庫內容）。改為：專案清單新增第 5 欄「Release 執行檔」，載入清單後於背景以 `gh release view --json assets` 查詢各專案最新 Release 的 `.exe` / `.msi`，顯示「有：檔名」（綠字）、「無執行檔」或「無 Release」。
 - 新增「下載 Release」鈕（`IDC_REL`）：只處理已勾選且顯示「有」的專案，確認後才下載到 `<備份資料夾>\Release執行檔\<專案>\`，過程寫入「執行記錄」；是否下載由使用者決定，備份不會自動下載。
+- 「Release 執行檔」欄標題可點選排序（有 → 無執行檔 → 無 Release，同組依名稱，再點反向）；依此欄排序時，查詢結果陸續到達會即時重排。
 - `ListRepos` 的 `--json` 加 `latestRelease`，只對有 Release 的專案查詢；結果以 `WM_APP + 22` 回報、存於 `g_rel`，排序時隨列顯示。已實測查詢（17 個專案中 6 個有執行檔）；下載按鈕尚未實測。
