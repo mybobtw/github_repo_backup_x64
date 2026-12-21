@@ -10,7 +10,7 @@
 
 | 檔案 / 目錄 | 用途說明 |
 | --- | --- |
-| `main.cpp` | 核心程式（1239 行），涵蓋 Win32 UI、XML 設定、外部程式呼叫、備份與排程邏輯 |
+| `main.cpp` | 核心程式（約 1380 行），涵蓋 Win32 UI、XML 設定、外部程式呼叫、備份與排程邏輯 |
 | `build.bat` | MSVC 建置腳本，編譯 `app.rc` 與 `main.cpp` 產出獨立執行檔 |
 | `app.rc` | 資源腳本，嵌入圖示資源 `1 ICON "github-one.ico"`、logo 點陣圖 `2 BITMAP "bob-logo.bmp"` 與 `VERSIONINFO` 版本資源（引入由 `build.bat` 產生的 `version.h`） |
 | `bob-logo.bmp` | 版權頁 bob.tw logo（220x220，背景已轉為視窗底色 RGB 240,240,240），由 `app.rc` 以 `2 BITMAP` 內嵌；原圖 `Bob.tw-logo.webp` 不在倉庫內 |
@@ -104,7 +104,7 @@ flowchart TD
 - `Run(cmd, out, timeoutMs, abortOnStop)`：以匿名管線導向 stdout/stderr，stdin 接 `NUL`，用 `CREATE_NO_WINDOW` 隱藏視窗執行子程序；以 `PeekNamedPipe` 加 50 ms 輪詢讀取輸出。逾時（預設 120 秒；備份用 60 分鐘）回傳 `-2`，`abortOnStop` 且 `g_stop` 時回傳 `-3`，兩者皆 `TerminateProcess`。
 - `CheckAuth(gh)`（L229–L252）：執行 `gh auth status -h github.com`。若已登入且 `now - g_authTime > Ttl()`（預設 7 天），自動執行 `gh auth logout -h github.com` 清除憑證並要求重新授權。
 - `Login(gh)`（L391–L425）：以非阻塞方式讀取 `gh auth login -h github.com -p https -w` 的輸出串流並即時寫入記錄；解析到 `code (...)` 後發送 `WM_CODE` 複製到剪貼簿並開啟 `https://github.com/login/device`；登入成功後更新 `g_authTime` 並自動呼叫 `ListRepos(gh)`。
-- `Logout(gh)`（L427–L435）：執行 `gh auth logout -h github.com`，重設 `g_authTime` 並清空專案清單。
+- `Logout(gh, acct)`：執行 `gh auth logout -h github.com -u <帳號>`，重設 `g_authTime`。
 - `ListRepos(gh)`（L370–L389）：執行 `gh repo list --limit 1000 --json nameWithOwner,visibility --jq ".[]|[.nameWithOwner,.visibility]|@tsv"`，將 `public` / `private` / `internal` 對應為「公開」「私人」「內部」。
 
 ### 4.5 環境檢查與版本驗證（L255–L368）
@@ -139,3 +139,13 @@ flowchart TD
   1. **重複切頁觸發掃描**：`ShowPage(4)`（L493）與 `IDC_ENV_REFRESH` 每次都會直接建立新的 `EnvScan` 背景執行緒；若短時間內反覆切換到「環境需求」分頁，可能會有數個掃描執行緒同時進行並先後送出 `WM_ENVROWS` 覆寫清單。
   2. **備份檔名不包含 owner**：`Backup()` 與 `Prune()` 皆以 `full.substr(full.find(L'/') + 1)` 取得短名稱 `name` 作為暫存資料夾與 `.7z` 檔名。由於目前 `gh repo list` 只列出登入帳號自己的專案，同一帳號下不會有同名 repo；若未來擴充備份組織或其他帳號的專案，需留意同名專案在共用暫存路徑或 `Prune()` 時可能衝突。
   3. **7-Zip 版本取得方式**：`EnvScan()`（L344）執行 7-Zip 時傳入空參數 `L""`，依賴 `7z.exe` / `7za.exe` / `7zr.exe` 無參數執行時於首行輸出版本資訊的慣例；若使用輸出格式不同的相容替代工具，可能影響 `ParseVer()` 的版本判定。
+
+## 5. 後續新增模組（本節行號不固定，請以原始碼為準）
+
+- **多帳號**：`CheckAuth` 解析 `gh auth status` 取得所有已登入帳號（`Accts()`）；`ListRepos` 對每個帳號各跑一次 `gh repo list` 後合併；操作某專案前以 `TokForRepo(gh, owner/repo)` 取得該 owner 的 token（`gh auth token -u`），經 `TokGuard` 以環境變數 `GH_TOKEN` 只傳給該次子行程，不更動 gh 全域作用中帳號。清單列依帳號著色（≥2 個帳號時）。
+- **記錄檔**：`Log()` 同時呼叫 `LogToFile()`，追加到 `<exe 資料夾>\logs\YYYYMMDD.log`（UTF-8，行首 `[HH:MM:SS]`，mutex 保護）。
+- **停止備份**：「執行記錄」頁的 `IDC_STOP2` 與專案頁的 `IDC_STOP` 同設 `g_stop`；`SetBusy()` 統一啟用／停用。
+- **開啟網頁欄**：清單第 3 欄，`NM_CLICK` 子項 2 以 `ShellExecuteW` 開 `https://github.com/<owner/repo>`。
+- **刪除專案**：`IDC_DEL` → 兩次確認 → `SetBusy(true)`、切到「執行記錄」→ 背景 `DeleteJobs` 逐一執行 `gh repo delete <owner/repo> --yes` → 結束後 `ListRepos`、`WM_DONE`，並以 `WM_APP + 21` 回報摘要；缺 `delete_repo` 時可選擇以 `Login`（`g_loginDel`，加 `-s delete_repo`）授權。
+- **單一執行個體**：`wWinMain` 以 `Local\github_repo_backup_x64_SingleInstance` mutex 判斷，重複開啟時提示並喚回既有視窗。
+- **建置**：只用 `build.bat`（cmd），不使用 PowerShell。
