@@ -605,6 +605,7 @@ static void DeleteJobs(wstring gh, std::vector<wstring> names) {
             if (e.find(L"delete_repo") != wstring::npos) { scope = true; Log(L"  缺少 delete_repo 權限，可在提示視窗選擇現在授權"); }
         } else Log(L"✔ 已刪除：" + cur);
     }
+    Log(L"刪除結束：成功 " + std::to_wstring(names.size() - fail) + L"、失敗 " + std::to_wstring(fail));
     ListRepos(gh);
     PostMessageW(hMain, WM_DONE, 0, 0);
     PostMessageW(hMain, WM_APP + 21, (WPARAM)(names.size() - fail) | ((WPARAM)fail << 16), scope);   // 結果摘要
@@ -1232,6 +1233,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (MessageBoxW(h, (L"即將從 GitHub 永久刪除以下專案：\n" + list + L"\n\n刪除後無法復原（含原始碼、議題、發行版）。\n建議先備份。\n\n確定要刪除嗎？").c_str(), L"刪除專案", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) break;
             if (MessageBoxW(h, (L"最後確認：永久刪除 " + std::to_wstring(del.size()) + L" 個專案，無法復原。\n\n仍要執行？").c_str(), L"刪除專案", MB_YESNO | MB_ICONSTOP | MB_DEFBUTTON2) != IDYES) break;
             g_checked.clear(); g_stop = false; SetBusy(true);
+            TabCtrl_SetCurSel(hTab, 2); ShowPage(2);   // 切到執行記錄頁顯示刪除過程
+            Log(L"開始刪除：共 " + std::to_wstring(del.size()) + L" 個專案");
             std::thread(DeleteJobs, GetText(hGh), del).detach(); break; }
         case IDC_STOP: case IDC_STOP2: g_stop = true; Log(L"停止中…"); break;
         case IDC_SAVE: case IDC_SCH_SAVE: SaveSettings(); MessageBoxW(h, L"設定已儲存。", L"提示", MB_ICONINFORMATION); break;
