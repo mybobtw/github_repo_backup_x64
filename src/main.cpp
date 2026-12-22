@@ -593,9 +593,9 @@ static void RelScan(wstring gh, std::vector<wstring> all, std::vector<wstring> r
 
 // gh 的 UTC 時間（2026-01-31T08:00:00Z）→ 本地日期 YYYY-MM-DD；無法解析或無推送紀錄回傳空字串
 static wstring LocalDate(const wstring& iso) {
-    SYSTEMTIME u{}, t{}; wchar_t b[16];
+    SYSTEMTIME u{}, t{}; wchar_t b[24];
     if (swscanf_s(iso.c_str(), L"%hu-%hu-%huT%hu:%hu:%hu", &u.wYear, &u.wMonth, &u.wDay, &u.wHour, &u.wMinute, &u.wSecond) != 6 || u.wYear < 1970 || !SystemTimeToTzSpecificLocalTime(0, &u, &t)) return L"";
-    swprintf_s(b, L"%04d-%02d-%02d", t.wYear, t.wMonth, t.wDay);
+    swprintf_s(b, L"%04d-%02d-%02d %02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
     return b;
 }
 static void ListRepos(wstring gh) {
@@ -1008,9 +1008,9 @@ static void Layout() {
     MoveId(IDC_AUTH, S(240), S(25) - lh / 2, max(S(60), rx - S(14) - S(240)), lh);
     int x = S(24), y = S(TOP), w = W - S(48), by = H - S(56), bh = S(32), lb = by - S(12) - y;
     Move(hList, x, y, w, lb);
-    ListView_SetColumnWidth(hList, 0, S(80)); ListView_SetColumnWidth(hList, 2, S(100)); ListView_SetColumnWidth(hList, 3, S(180)); ListView_SetColumnWidth(hList, 4, S(220)); ListView_SetColumnWidth(hList, 5, S(110));
+    ListView_SetColumnWidth(hList, 0, S(80)); ListView_SetColumnWidth(hList, 2, S(100)); ListView_SetColumnWidth(hList, 3, S(180)); ListView_SetColumnWidth(hList, 4, S(220)); ListView_SetColumnWidth(hList, 5, S(150));
     // Clone URL 至少 360；名稱欄不因它再縮窄（超出時橫向捲動），寬視窗才由名稱欄讓出位置
-    int avail = w - S(734) - GetSystemMetricsForDpi(SM_CXVSCROLL, g_dpi) - S(4);
+    int avail = w - S(774) - GetSystemMetricsForDpi(SM_CXVSCROLL, g_dpi) - S(4);
     ListView_SetColumnWidth(hList, 1, max(S(100), max(min(avail, S(360)), avail - S(360))));
     ListView_SetColumnWidth(hList, 6, S(360)); ListView_SetColumnWidth(hList, 7, S(44));
     int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP, IDC_VIS_SET, IDC_DEL, IDC_REL };
@@ -1537,7 +1537,7 @@ static void Create() {
     LVCOLUMNW c2{ LVCF_WIDTH | LVCF_TEXT, 0, 230, (LPWSTR)L"開啟網頁" }; ListView_InsertColumn(hList, 2, &c2);
     LVCOLUMNW c3{ LVCF_WIDTH | LVCF_TEXT, 0, 200, (LPWSTR)L"公開狀態（勾選＝公開）" }; ListView_InsertColumn(hList, 3, &c3);
     LVCOLUMNW c4{ LVCF_WIDTH | LVCF_TEXT, 0, 220, (LPWSTR)L"Release 執行檔" }; ListView_InsertColumn(hList, 4, &c4);
-    LVCOLUMNW c5{ LVCF_WIDTH | LVCF_TEXT, 0, 110, (LPWSTR)L"上次更新" }; ListView_InsertColumn(hList, 5, &c5);
+    LVCOLUMNW c5{ LVCF_WIDTH | LVCF_TEXT, 0, 150, (LPWSTR)L"上次更新" }; ListView_InsertColumn(hList, 5, &c5);
     LVCOLUMNW c6{ LVCF_WIDTH | LVCF_TEXT, 0, 360, (LPWSTR)L"Clone URL" }; ListView_InsertColumn(hList, 6, &c6);   // 點一下複製
     LVCOLUMNW c7{ LVCF_WIDTH | LVCF_TEXT, 0, 44, (LPWSTR)L"" }; ListView_InsertColumn(hList, 7, &c7);   // 複製圖示按鈕
     g_pg[0] = { hList };

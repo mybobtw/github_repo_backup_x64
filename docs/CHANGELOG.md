@@ -238,3 +238,6 @@
 ## 40. 建置自動產生 SHA256
 - `build.bat` 建置成功後以 `certutil` 產生 `build\github_repo_backup_x64.exe.sha256`（`sha256sum` 格式）。
 - 建置失敗時刪除舊的 `.sha256`，並回傳 exit code 1。
+
+## 41. 「上次更新」加上時間
+- 格式改為本地時間 `YYYY-MM-DD HH:mm`（24 小時制），欄寬 110 → 150。排序依到分鐘的時間，相同時依名稱。
