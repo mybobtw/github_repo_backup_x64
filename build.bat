@@ -3,7 +3,10 @@ setlocal EnableDelayedExpansion
 rem Build with cmd only (no PowerShell). Version YYYYMMDD_HHMMSS from system date; date order must be Y/M/D.
 cd /d "%~dp0"
 set "P=C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools"
-for /f "tokens=1-3 delims=/-. " %%a in ("%date%") do (set "Y=%%a" & set "M=%%b" & set "D=%%c")
+rem Some locales prefix the weekday to %date%; drop a first word that does not start with a digit.
+set "DT=%date%"
+for /f "tokens=1*" %%a in ("%date%") do echo(%%a| findstr /r "^[0-9]" >nul || set "DT=%%b"
+for /f "tokens=1-3 delims=/-. " %%a in ("%DT%") do (set "Y=%%a" & set "M=%%b" & set "D=%%c")
 for /f "tokens=1-3 delims=:., " %%a in ("%time: =0%") do (set "H=%%a" & set "N=%%b" & set "S=%%c")
 set "V=%Y%%M%%D%_%H%%N%%S%"
 set /a MMDD=(1%M%-100)*100+(1%D%-100), HM=(1%H%-100)*100+(1%N%-100), SS=1%S%-100

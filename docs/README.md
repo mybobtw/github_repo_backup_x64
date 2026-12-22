@@ -67,7 +67,7 @@
 build.bat
 ```
 
-`build.bat` 內的 Visual Studio 路徑是寫死的（`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`），安裝位置不同請自行修改。輸出 `build\github_repo_backup_x64.exe`，使用靜態 C 執行階段，不需另裝 VC++ 可轉散發套件。
+`build.bat` 內的 Visual Studio 路徑是寫死的（`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`），安裝位置不同請自行修改。輸出 `build\github_repo_backup_x64.exe`，使用靜態 C 執行階段，不需另裝 VC++ 可轉散發套件。版本號取自系統日期，日期順序須為 年/月/日，前面帶星期（如 `週二 2026/12/22`）也可以。
 
 ## 注意
 
