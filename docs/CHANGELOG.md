@@ -223,3 +223,14 @@
 - 清單最後新增「上次更新」欄，顯示最後一次推送（`pushedAt`）的本地日期 `YYYY-MM-DD`，沿用同一次 `gh repo list` 查詢，不增加呼叫次數。
 - 點標題可排序，再點反向；沒有任何提交的空專案顯示「—」並固定排最後，同一天依名稱。
 - 「專案名稱」欄寬相應縮減。
+
+## 38. 原始碼移至 `src\`
+- `main.cpp`、`app.rc`、`bob-logo.bmp`、`github-one.ico`、`github-one_github-one.svg` 以 `git mv` 移入 `src\`。
+- `build.bat` 改由 `src\` 編譯；`version.h`、`app.res`、`main.obj` 產生於 `build\`，建置後刪除。用法不變，輸出仍為 `build\github_repo_backup_x64.exe`。
+
+## 39. 專案清單「Clone URL」欄
+- 清單最後新增「Clone URL」欄（藍色文字），顯示 `https://github.com/<owner>/<repo>.git`（與 GitHub「Code > Local > HTTPS」相同），由既有的專案全名組出，不增加 `gh` 呼叫。待套用的改名不影響，改名成功後更新。
+- 點該格複製網址到剪貼簿，並在「執行記錄」寫入一行。該欄不可排序。
+- 視窗較窄時清單可橫向捲動，「專案名稱」欄不因新欄縮窄；寬視窗時名稱欄讓出 360 給新欄。
+- 剪貼簿寫入抽成 `CopyText()`，登入驗證碼的自動複製共用。
+- 網址欄後新增複製圖示欄（Segoe MDL2 Assets `U+E8C8`），點一下即複製。

@@ -10,9 +10,9 @@ for /f "tokens=1-3 delims=/-. " %%a in ("%DT%") do (set "Y=%%a" & set "M=%%b" & 
 for /f "tokens=1-3 delims=:., " %%a in ("%time: =0%") do (set "H=%%a" & set "N=%%b" & set "S=%%c")
 set "V=%Y%%M%%D%_%H%%N%%S%"
 set /a MMDD=(1%M%-100)*100+(1%D%-100), HM=(1%H%-100)*100+(1%N%-100), SS=1%S%-100
-> version.h echo #define BUILD_VER_STR "%V%"
->> version.h echo #define BUILD_VER_NUM %Y%,%MMDD%,%HM%,%SS%
 if not exist build mkdir build
+> build\version.h echo #define BUILD_VER_STR "%V%"
+>> build\version.h echo #define BUILD_VER_NUM %Y%,%MMDD%,%HM%,%SS%
 call "%P%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
-rc /nologo app.rc && cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE main.cpp app.res /Fe:build\github_repo_backup_x64.exe /link /MACHINE:X64 /MANIFEST:EMBED /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib shell32.lib ole32.lib advapi32.lib comdlg32.lib gdiplus.lib uxtheme.lib dwmapi.lib 2>&1
-del /q main.obj app.res version.h 2>nul
+rc /nologo /i build /fo build\app.res src\app.rc && cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE src\main.cpp build\app.res /Fo:build\main.obj /Fe:build\github_repo_backup_x64.exe /link /MACHINE:X64 /MANIFEST:EMBED /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib shell32.lib ole32.lib advapi32.lib comdlg32.lib gdiplus.lib uxtheme.lib dwmapi.lib 2>&1
+del /q build\main.obj build\app.res build\version.h 2>nul

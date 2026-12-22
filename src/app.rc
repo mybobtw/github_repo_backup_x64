@@ -1,6 +1,6 @@
 #pragma code_page(65001)
 #include <winver.h>
-#include "version.h"   // 由 build.ps1 產生：BUILD_VER_STR、BUILD_VER_NUM
+#include "version.h"   // 由 build.bat 產生：BUILD_VER_STR、BUILD_VER_NUM
 
 1 ICON "github-one.ico"
 2 BITMAP "bob-logo.bmp"   // 版權頁 bob.tw logo（220x220）

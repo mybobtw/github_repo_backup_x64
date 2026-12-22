@@ -123,7 +123,7 @@ static COLORREF BtnColor(int id) {
 }
 
 HWND hMain, hTab, hList, hLog, hOut, hGit, hGh, h7z, hDays, hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext, hAuto, hKeep, hEnv, hHist;
-HFONT hFont, hBold, hTitle, hMono, hMonoB;
+HFONT hFont, hBold, hTitle, hMono, hMonoB, hIcon;
 HWND hTheme;
 static UINT g_dpi = 96;
 static int S(int v) { return MulDiv(v, (int)g_dpi, 96); }   // 依 DPI 縮放
@@ -382,6 +382,20 @@ static void LogToFile(const wstring& s) {
     WideCharToMultiByte(CP_UTF8, 0, all.c_str(), (int)all.size(), u.data(), n, 0, 0); f.write(u.data(), u.size());
 }
 static void Log(const wstring& s) { LogToFile(s); PostMessageW(hMain, WM_LOG, 0, (LPARAM)new wstring(s)); }
+static bool CopyText(HWND owner, const wstring& s) {
+    if (!OpenClipboard(owner)) return false;
+    EmptyClipboard();
+    size_t bytes = (s.size() + 1) * sizeof(wchar_t);
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    bool ok = false;
+    if (g) {
+        memcpy(GlobalLock(g), s.c_str(), bytes); GlobalUnlock(g);
+        ok = SetClipboardData(CF_UNICODETEXT, g) != 0;
+        if (!ok) GlobalFree(g);   // 成功時所有權歸系統
+    }
+    CloseClipboard();
+    return ok;
+}
 static wstring Q(const wstring& s) { return L"\"" + s + L"\""; }
 
 // 已登入帳號清單（多帳號）
@@ -734,6 +748,7 @@ static wstring VisCell(size_t i) {
 static std::map<wstring, wstring> g_rel;   // 專案全名 → Release 執行檔摘要（空＝尚未查詢）
 static std::vector<wstring> g_pushed;   // 上次更新日期（本地 YYYY-MM-DD，空＝無推送紀錄）
 static const wchar_t* PushedCell(size_t i) { return g_pushed[i].empty() ? L"—" : g_pushed[i].c_str(); }
+static wstring CloneUrl(const wstring& full) { return L"https://github.com/" + full + L".git"; }   // 同 GitHub「Code > HTTPS」
 struct RepoJob { wstring name, newName, vis; };   // vis 為空＝不變更公開狀態；newName 與 name 相同＝不改名
 // 逐一套用公開狀態與改名（先改公開狀態，再改名）；完成後重新載入清單
 static void ApplyJobs(wstring gh, std::vector<RepoJob> todo) {
@@ -853,6 +868,7 @@ static void SortRepos() {
         ListView_SetItemText(hList, (int)i, 3, (LPWSTR)cell.c_str());
         ListView_SetItemText(hList, (int)i, 4, (LPWSTR)g_rel[g_nameOrig[i]].c_str());
         ListView_SetItemText(hList, (int)i, 5, (LPWSTR)PushedCell(i));
+        wstring url = CloneUrl(g_nameOrig[i]); ListView_SetItemText(hList, (int)i, 6, (LPWSTR)url.c_str());
         ListView_SetCheckState(hList, (int)i, ck[i]);
     }
     HWND hd = ListView_GetHeader(hList);
@@ -993,7 +1009,10 @@ static void Layout() {
     int x = S(24), y = S(TOP), w = W - S(48), by = H - S(56), bh = S(32), lb = by - S(12) - y;
     Move(hList, x, y, w, lb);
     ListView_SetColumnWidth(hList, 0, S(80)); ListView_SetColumnWidth(hList, 2, S(100)); ListView_SetColumnWidth(hList, 3, S(180)); ListView_SetColumnWidth(hList, 4, S(220)); ListView_SetColumnWidth(hList, 5, S(110));
-    ListView_SetColumnWidth(hList, 1, max(S(100), w - S(690) - GetSystemMetricsForDpi(SM_CXVSCROLL, g_dpi) - S(4)));
+    // Clone URL 至少 360；名稱欄不因它再縮窄（超出時橫向捲動），寬視窗才由名稱欄讓出位置
+    int avail = w - S(734) - GetSystemMetricsForDpi(SM_CXVSCROLL, g_dpi) - S(4);
+    ListView_SetColumnWidth(hList, 1, max(S(100), max(min(avail, S(360)), avail - S(360))));
+    ListView_SetColumnWidth(hList, 6, S(360)); ListView_SetColumnWidth(hList, 7, S(44));
     int ids[] = { IDC_REFRESH, IDC_ALL, IDC_NONE, IDC_START, IDC_STOP, IDC_VIS_SET, IDC_DEL, IDC_REL };
     for (int i = 0; i < 8; i++) MoveId(ids[i], x + i * S(104), by, S(i == 7 ? 130 : 96), bh);
     // 設定頁
@@ -1344,9 +1363,10 @@ static void ShowMenuTheme(HMENU mn, std::vector<wstring>& items, const std::vect
 // 依 DPI 建立字型並套用到所有控制項
 static void ApplyDpi() {
     auto mk = [](int px, int wt, const wchar_t* face) { return CreateFontW(-S(px), 0, 0, 0, wt, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, face); };
-    HFONT old[] = { hFont, hBold, hTitle, hMono, hMonoB };
+    HFONT old[] = { hFont, hBold, hTitle, hMono, hMonoB, hIcon };
     hFont = mk(14, FW_NORMAL, L"Microsoft JhengHei UI"); hBold = mk(14, FW_BOLD, L"Microsoft JhengHei UI");
     hTitle = mk(19, FW_BOLD, L"Microsoft JhengHei UI"); hMono = mk(14, FW_NORMAL, L"Consolas"); hMonoB = mk(17, FW_BOLD, L"Consolas");
+    hIcon = mk(14, FW_NORMAL, L"Segoe MDL2 Assets");
     EnumChildWindows(hMain, [](HWND h, LPARAM) -> BOOL { SendMessageW(h, WM_SETFONT, (WPARAM)hFont, TRUE); return TRUE; }, 0);
     for (HWND h : { hDays, hKeep }) SendMessageW(h, WM_SETFONT, (WPARAM)hMonoB, TRUE);
     SendMessageW(hSchTime, WM_SETFONT, (WPARAM)hMono, TRUE);
@@ -1518,6 +1538,8 @@ static void Create() {
     LVCOLUMNW c3{ LVCF_WIDTH | LVCF_TEXT, 0, 200, (LPWSTR)L"公開狀態（勾選＝公開）" }; ListView_InsertColumn(hList, 3, &c3);
     LVCOLUMNW c4{ LVCF_WIDTH | LVCF_TEXT, 0, 220, (LPWSTR)L"Release 執行檔" }; ListView_InsertColumn(hList, 4, &c4);
     LVCOLUMNW c5{ LVCF_WIDTH | LVCF_TEXT, 0, 110, (LPWSTR)L"上次更新" }; ListView_InsertColumn(hList, 5, &c5);
+    LVCOLUMNW c6{ LVCF_WIDTH | LVCF_TEXT, 0, 360, (LPWSTR)L"Clone URL" }; ListView_InsertColumn(hList, 6, &c6);   // 點一下複製
+    LVCOLUMNW c7{ LVCF_WIDTH | LVCF_TEXT, 0, 44, (LPWSTR)L"" }; ListView_InsertColumn(hList, 7, &c7);   // 複製圖示按鈕
     g_pg[0] = { hList };
     const struct { int id; const wchar_t* t; } bt[] = { { IDC_REFRESH, L"重新整理" }, { IDC_ALL, L"全選" }, { IDC_NONE, L"全不選" },
                                                           { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" }, { IDC_VIS_SET, L"設定" }, { IDC_DEL, L"刪除專案" }, { IDC_REL, L"下載 Release" } };
@@ -1659,7 +1681,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             case CDDS_ITEMPREPAINT: return CDRF_NOTIFYSUBITEMDRAW;
             case CDDS_ITEMPREPAINT | CDDS_SUBITEM:
                 cd->clrTextBk = T().card; cd->clrText = T().text;
-                SelectObject(cd->nmcd.hdc, cd->iSubItem == 0 ? hMono : hFont);
+                SelectObject(cd->nmcd.hdc, cd->iSubItem == 0 ? hMono : cd->iSubItem == 7 ? hIcon : hFont);
                 if (cd->iSubItem < 3 && (size_t)cd->nmcd.dwItemSpec < g_nameOrig.size()) {   // 多帳號：依所屬帳號著色
                     auto ac = Accts();
                     if (ac.size() > 1) {
@@ -1668,7 +1690,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     }
                 }
                 if (cd->iSubItem == 1 && (size_t)cd->nmcd.dwItemSpec < g_nameNew.size() && g_nameNew[cd->nmcd.dwItemSpec] != g_nameOrig[cd->nmcd.dwItemSpec]) tint(CWarn());
-                if (cd->iSubItem == 2) { cd->clrText = T().accent; }   // 開啟網頁連結色
+                if (cd->iSubItem == 2 || cd->iSubItem == 6 || cd->iSubItem == 7) { cd->clrText = T().accent; }   // 開啟網頁、Clone URL 連結色
                 if (cd->iSubItem == 4 && (size_t)cd->nmcd.dwItemSpec < g_nameOrig.size() && g_rel[g_nameOrig[cd->nmcd.dwItemSpec]].compare(0, 2, L"有：") == 0) cd->clrText = Mix(CRun(), T().text, 70);
                 if (cd->iSubItem == 3 && (size_t)cd->nmcd.dwItemSpec < g_visNew.size()) {
                     size_t i = cd->nmcd.dwItemSpec; const wstring& v = g_visNew[i];
@@ -1690,7 +1712,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             FillHistory(); return 0;
         }
         if (((NMHDR*)l)->idFrom == IDC_LIST && ((NMHDR*)l)->code == LVN_COLUMNCLICK) {   // 點標題排序，再點一次反向
-            int c = ((NMLISTVIEW*)l)->iSubItem; if (c < 1 || c == 2) return 0;
+            int c = ((NMLISTVIEW*)l)->iSubItem; if (c < 1 || c == 2 || c >= 6) return 0;
             if (c == g_rCol) g_rAsc = !g_rAsc; else { g_rCol = c; g_rAsc = true; }
             SortRepos(); return 0;
         }
@@ -1706,6 +1728,10 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             LVHITTESTINFO hti{}; hti.pt = ia->ptAction;
             if (ListView_SubItemHitTest(hList, &hti) < 0 || hti.iItem < 0 || (size_t)hti.iItem >= g_visNew.size()) return 0;
             if (hti.iSubItem == 2) { wstring u = L"https://github.com/" + g_nameOrig[hti.iItem]; ShellExecuteW(0, L"open", u.c_str(), 0, 0, SW_SHOWNORMAL); return 0; }   // 開啟網頁
+            if ((hti.iSubItem == 6 || hti.iSubItem == 7) && (size_t)hti.iItem < g_nameOrig.size()) {   // Clone URL 或複製圖示 → 複製到剪貼簿
+                wstring u = CloneUrl(g_nameOrig[hti.iItem]);
+                Log((CopyText(h, u) ? L"✔ 已複製 Clone URL：" : L"✘ 無法複製到剪貼簿：") + u); return 0;
+            }
             if (hti.iSubItem != 3) return 0;
             if (g_run) { MessageBoxW(h, L"備份進行中，請稍後再變更。", L"提示", MB_ICONINFORMATION); return 0; }
             wstring& v = g_visNew[hti.iItem];
@@ -1843,6 +1869,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         auto* r = (wstring*)l; size_t t = r->find(L'\t'); wstring a = r->substr(0, t), b = r->substr(t + 1); delete r;
         SyncChecked();
         std::replace(g_checked.begin(), g_checked.end(), a, b); std::replace(g_nameOrig.begin(), g_nameOrig.end(), a, b);
+        for (size_t i = 0; i < g_nameOrig.size(); i++) if (g_nameOrig[i] == b) { wstring url = CloneUrl(b); ListView_SetItemText(hList, (int)i, 6, (LPWSTR)url.c_str()); }
         return 0; }
     case WM_APP + 21: {   // 刪除結果摘要
         int ok = (int)(w & 0xFFFF), fail = (int)(w >> 16);
@@ -1887,6 +1914,8 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 g_visOrig.push_back(vis); g_visNew = g_visOrig; g_nameOrig.push_back(r); g_nameNew = g_nameOrig;
                 wstring cell = VisCell(i); ListView_SetItemText(hList, i, 2, (LPWSTR)L"開啟網頁"); ListView_SetItemText(hList, i, 3, (LPWSTR)cell.c_str());
                 ListView_SetItemText(hList, i, 5, (LPWSTR)PushedCell(i));
+                wstring url = CloneUrl(r); ListView_SetItemText(hList, i, 6, (LPWSTR)url.c_str());
+                ListView_SetItemText(hList, i, 7, (LPWSTR)L"\xE8C8");   // MDL2 Copy 圖示
                 if (HasI(g_checked, r)) ListView_SetCheckState(hList, i, TRUE);
                 i++;
             }
@@ -1915,12 +1944,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_CTLCOLORBTN: return (LRESULT)g_brCard;
     case WM_CODE: {
         auto* c = (wstring*)l;
-        if (OpenClipboard(h)) {
-            EmptyClipboard();
-            HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (c->size() + 1) * 2);
-            memcpy(GlobalLock(g), c->c_str(), (c->size() + 1) * 2); GlobalUnlock(g);
-            SetClipboardData(CF_UNICODETEXT, g); CloseClipboard();
-        }
+        CopyText(h, *c);
         g_authOk = false;
         SetWindowTextW(GetDlgItem(h, IDC_AUTH), (L"● 驗證碼 " + *c).c_str());
         TabCtrl_SetCurSel(hTab, 2); ShowPage(2);
