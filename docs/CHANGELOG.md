@@ -234,3 +234,7 @@
 - 視窗較窄時清單可橫向捲動，「專案名稱」欄不因新欄縮窄；寬視窗時名稱欄讓出 360 給新欄。
 - 剪貼簿寫入抽成 `CopyText()`，登入驗證碼的自動複製共用。
 - 網址欄後新增複製圖示欄（Segoe MDL2 Assets `U+E8C8`），點一下即複製。
+
+## 40. 建置自動產生 SHA256
+- `build.bat` 建置成功後以 `certutil` 產生 `build\github_repo_backup_x64.exe.sha256`（`sha256sum` 格式）。
+- 建置失敗時刪除舊的 `.sha256`，並回傳 exit code 1。

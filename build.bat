@@ -14,5 +14,13 @@ if not exist build mkdir build
 > build\version.h echo #define BUILD_VER_STR "%V%"
 >> build\version.h echo #define BUILD_VER_NUM %Y%,%MMDD%,%HM%,%SS%
 call "%P%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
-rc /nologo /i build /fo build\app.res src\app.rc && cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE src\main.cpp build\app.res /Fo:build\main.obj /Fe:build\github_repo_backup_x64.exe /link /MACHINE:X64 /MANIFEST:EMBED /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib shell32.lib ole32.lib advapi32.lib comdlg32.lib gdiplus.lib uxtheme.lib dwmapi.lib 2>&1
+set "EXE=build\github_repo_backup_x64.exe"
+del /q "%EXE%.sha256" 2>nul
+set "OK="
+rc /nologo /i build /fo build\app.res src\app.rc && cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE src\main.cpp build\app.res /Fo:build\main.obj /Fe:build\github_repo_backup_x64.exe /link /MACHINE:X64 /MANIFEST:EMBED /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib shell32.lib ole32.lib advapi32.lib comdlg32.lib gdiplus.lib uxtheme.lib dwmapi.lib 2>&1 && set "OK=1"
 del /q build\main.obj build\app.res build\version.h 2>nul
+rem Write SHA256 (sha256sum format) only after a successful build.
+if not defined OK exit /b 1
+set "H="
+for /f "skip=1 delims=" %%h in ('certutil -hashfile "%EXE%" SHA256') do if not defined H set "H=%%h"
+> "%EXE%.sha256" echo !H: =! *github_repo_backup_x64.exe
