@@ -98,10 +98,10 @@ flowchart TD
 ### 4.3 XML 設定讀寫（L74–L202）
 - 不使用第三方 XML 解析器，自行實作 `ToU8` / `FromU8`（UTF-8 與 UTF-16 轉換）、`Esc` / `Unesc`（跳脫 `&`、`<`、`>`）與 `Tag()` 標籤擷取。
 - `LoadSettings()`（L168–L202）載入設定、夾擠數值範圍（`keepCount` 1–999、`authDays` 1–365 等）並套用至 UI 與 `ApplyAutoStart()`。
-- `SaveSettings()`（L129–L167）從 UI 讀取目前勾選專案（若 ListView 已有項目則更新 `g_checked`）、規範數值範圍後輸出為 UTF-8 XML。
+- `SaveSettings()`（L129–L167）先以 `SyncChecked()` 把清單上的勾選併回 `g_checked`（清單上看得到的列以畫面為準，看不到的保留；一律使用原名 `g_nameOrig`）、規範數值範圍後輸出為 UTF-8 XML。只有「該帳號清單抓取成功但沒有該專案」時，`WM_REPOS` 才移除該勾選。
 
 ### 4.4 外部程式執行與 GitHub 驗證（L205–L252、L370–L435）
-- `Run(cmd, out, timeoutMs, abortOnStop)`：以匿名管線導向 stdout/stderr，stdin 接 `NUL`，用 `CREATE_NO_WINDOW` 隱藏視窗執行子程序；以 `PeekNamedPipe` 加 50 ms 輪詢讀取輸出。逾時（預設 120 秒；備份用 60 分鐘）回傳 `-2`，`abortOnStop` 且 `g_stop` 時回傳 `-3`，兩者皆 `TerminateProcess`。
+- `Run(cmd, out, timeoutMs, abortOnStop)`：以匿名管線導向 stdout/stderr，stdin 接 `NUL`，用 `CREATE_NO_WINDOW` 隱藏視窗執行子程序；以 `PeekNamedPipe` 加 50 ms 輪詢讀取輸出。逾時（預設 120 秒；備份用 60 分鐘）回傳 `-2`，`abortOnStop` 且 `g_stop` 時回傳 `-3`。子程序以 `CREATE_SUSPENDED` 建立、納入 Job Object 後才恢復執行，停止或逾時以 `TerminateJobObject` 終止整棵子程序樹（`gh` → `git` → `git-remote-https`），並最多等 5 秒讓其全部結束；正常結束時先解除 `KILL_ON_JOB_CLOSE` 再關閉 handle，不影響仍需存活的背景程序。本程式結束或當掉時，執行中的子程序樹會一併終止。`Login()` 不納入 Job。
 - `CheckAuth(gh)`（L229–L252）：執行 `gh auth status -h github.com`。若已登入且 `now - g_authTime > Ttl()`（預設 7 天），自動執行 `gh auth logout -h github.com` 清除憑證並要求重新授權。
 - `Login(gh)`（L391–L425）：以非阻塞方式讀取 `gh auth login -h github.com -p https -w` 的輸出串流並即時寫入記錄；解析到 `code (...)` 後發送 `WM_CODE` 複製到剪貼簿並開啟 `https://github.com/login/device`；登入成功後更新 `g_authTime` 並自動呼叫 `ListRepos(gh)`。
 - `Logout(gh, acct)`：執行 `gh auth logout -h github.com -u <帳號>`，重設 `g_authTime`。
@@ -115,11 +115,11 @@ flowchart TD
 ### 4.6 備份與舊檔清理（L438–L484、L579–L598）
 - `StartBackup(sched)`（L579–L598）：確認未在執行中（`!g_run`）、已有勾選專案、`CheckEnv` 通過且未逾期登入後，儲存設定、鎖定按鈕（`SetBusy(true)`）並啟動 `Backup` 背景執行緒。
 - `Backup()`（L455–L484）：逐一處理勾選的 `<owner>/<name>`：
-  1. 建立暫存路徑 `<outDir>\_tmp_<name>\<name>`，執行 `gh repo clone`。
-  2. 壓縮為 `<outDir>\<YYYYMMDD_HHMMSS_name>.7z`（`7z a -t7z -mx=5`）。
-  3. 清除暫存目錄 `_tmp_<name>`。
-  4. 呼叫 `Prune(outDir, name, g_keep)`（L438–L453）：掃描目錄內嚴格符合 `YYYYMMDD_HHMMSS_<name>.7z` 或舊格式 `YYYYMMDD_<name>.7z` 的檔案，依時間由新到舊排序並刪除超出 `g_keep` 份數的舊檔。
-  5. 每處理完一個專案即輸出 `進度：成功 X / N`；若使用者按下停止（`g_stop`），立即終止目前的 `gh` / `7z` 子程序並中止迴圈；壓縮失敗、逾時或被停止時會刪除半成品 `.7z`。
+  1. 建立暫存路徑 `<outDir>\_tmp_<owner>\<name>`，執行 `gh repo clone`。
+  2. 先壓縮到 `_tmp_<owner>\~.7z`（`7z a -t7z -mx=5`），完成後才改名為 `<outDir>\<YYYYMMDD_HHMMSS>_<owner>@<name>.7z`，中途結束程式也不會留下半成品。
+  3. 清除暫存目錄 `_tmp_<owner>`。
+  4. 呼叫 `Prune(outDir, FileTag(full), g_keep)`：只處理檔名嚴格符合 `YYYYMMDD_HHMMSS_<owner>@<name>.7z` 的檔案，依時間由新到舊排序並刪除超出 `g_keep` 份數的舊檔。舊檔名（不含 owner）一律不刪。
+  5. 每處理完一個專案即輸出 `進度：成功 X / N`；若使用者按下停止（`g_stop`），立即終止目前的 `gh` / `7z` 子程序並中止迴圈；壓縮失敗、逾時或被停止時，半成品隨暫存目錄一併刪除。
 
 ### 4.7 排程、系統匣與開機啟動（L62–L71、L599–L654）
 - `SchedTick()`（L619–L629）：由 `WM_TIMER`（每 20,000 ms）觸發，更新「下次執行」顯示文字（`UpdateNext`），並在排程啟用且非執行／登入狀態時檢查：
@@ -137,7 +137,7 @@ flowchart TD
 - **執行緒與狀態同步**：跨執行緒共用的狀態旗標（`g_authOk`、`g_logging`、`g_authTime`、`g_schEn`、`g_keep`、`g_run`、`g_stop` 等）皆使用 `std::atomic`；呼叫背景執行緒時由主執行緒先行複製控制項文字（如 `GetText(hGh)`），避免背景直接存取 Win32 視窗控制項。
 - **可留意的邊界情況**：
   1. **重複切頁觸發掃描**：`ShowPage(4)`（L493）與 `IDC_ENV_REFRESH` 每次都會直接建立新的 `EnvScan` 背景執行緒；若短時間內反覆切換到「環境需求」分頁，可能會有數個掃描執行緒同時進行並先後送出 `WM_ENVROWS` 覆寫清單。
-  2. **備份檔名不包含 owner**：`Backup()` 與 `Prune()` 皆以 `full.substr(full.find(L'/') + 1)` 取得短名稱 `name` 作為暫存資料夾與 `.7z` 檔名。由於目前 `gh repo list` 只列出登入帳號自己的專案，同一帳號下不會有同名 repo；若未來擴充備份組織或其他帳號的專案，需留意同名專案在共用暫存路徑或 `Prune()` 時可能衝突。
+  2. **備份檔名含 owner（已處理）**：檔名為 `..._<owner>@<name>.7z`、暫存目錄為 `_tmp_<owner>`，不同帳號的同名專案不再互相覆蓋或清理。升級前的舊檔名不含 owner，不會被 `Prune()` 清理，備份記錄頁中自成一組。
   3. **7-Zip 版本取得方式**：`EnvScan()`（L344）執行 7-Zip 時傳入空參數 `L""`，依賴 `7z.exe` / `7za.exe` / `7zr.exe` 無參數執行時於首行輸出版本資訊的慣例；若使用輸出格式不同的相容替代工具，可能影響 `ParseVer()` 的版本判定。
 
 ## 5. 後續新增模組（本節行號不固定，請以原始碼為準）
@@ -150,3 +150,7 @@ flowchart TD
 - **刪除專案**：`IDC_DEL` → 兩次確認 → `SetBusy(true)`、切到「執行記錄」→ 背景 `DeleteJobs` 逐一執行 `gh repo delete <owner/repo> --yes` → 結束後 `ListRepos`、`WM_DONE`，並以 `WM_APP + 21` 回報摘要；缺 `delete_repo` 時可選擇以 `Login`（`g_loginDel`，加 `-s delete_repo`）授權。
 - **單一執行個體**：`wWinMain` 以 `Local\github_repo_backup_x64_SingleInstance` mutex 判斷，重複開啟時提示並喚回既有視窗。
 - **建置**：只用 `build.bat`（cmd），不使用 PowerShell。
+- **通知**：`Notify(msg)` 沒有系統匣圖示時先補上再顯示氣球（僅 UI 執行緒呼叫）；用於排程略過、略過未登入帳號的專案、授權到期前提醒（每天最多一次）。點通知或雙擊圖示會還原視窗。
+- **排程補跑**：排程因未登入、授權逾期或沒有可備份的專案而略過時設 `g_authSkip`；`WM_AUTH` 確認已登入後清除 `g_lastTry`，當天補跑。
+- **改名後的勾選**：`ApplyJobs` 改名成功才送 `WM_APP + 23`（`舊全名\t新全名`），由 UI 執行緒替換 `g_checked` 與 `g_nameOrig`。
+- **`WM_REPOS` 參數**：`LPARAM` 為清單列；`WPARAM` 為清單抓取成功的帳號（`new std::vector<wstring>*`，可為 0），由 `Proc` 釋放。

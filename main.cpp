@@ -39,6 +39,7 @@ std::atomic<long long> g_authTime{ 0 };            // 授權時間（Unix 秒）
 std::atomic<bool> g_schEn{ false };
 std::atomic<int> g_schFreq{ 0 }, g_schDay{ 0 }, g_schHour{ 2 }, g_schMin{ 0 }, g_lastRun{ 0 };   // 排程設定，存於 XML
 int g_lastTry = 0;
+bool g_authSkip = false;   // 排程因未登入或授權逾期而略過：重新登入後清除 g_lastTry，當天補跑（僅 UI 執行緒使用）
 std::atomic<bool> g_autoStart{ false };
 bool g_tray = false, g_quit = false;   // 系統匣狀態；g_quit：使用者從選單要求結束
 std::atomic<int> g_keep{ 7 };                     // 每個專案保留幾份備份，存於 XML
@@ -59,6 +60,7 @@ const BtnColor C_BTN[] = {
 HWND hMain, hTab, hList, hLog, hOut, hGit, hGh, h7z, hDays, hSchEn, hSchFreq, hSchDay, hSchTime, hSchNext, hAuto, hKeep, hEnv, hHist;
 HFONT hFont, hBold;
 std::vector<wstring> g_checked;           // 上次勾選的專案（來自 XML）
+static std::vector<wstring> g_nameOrig, g_nameNew;   // 專案全名（owner/repo）：原值 / 待套用值
 std::atomic<bool> g_run{ false }, g_stop{ false };
 wstring g_ini;
 
@@ -120,19 +122,20 @@ static wstring GetText(HWND h) {
     s.resize(n);
     return s;
 }
-static std::vector<wstring> CheckedNames() {
+// 不分大小寫比對（GitHub 帳號與專案名稱不分大小寫）
+static bool HasI(const std::vector<wstring>& v, const wstring& s) {
+    return std::any_of(v.begin(), v.end(), [&](const wstring& x) { return _wcsicmp(x.c_str(), s.c_str()) == 0; });
+}
+// 把清單上的勾選併回 g_checked；不在清單上的（帳號未登入、清單抓取失敗）保留原勾選。一律用原名：待套用的改名尚未生效
+static void SyncChecked() {
     std::vector<wstring> v;
     int n = ListView_GetItemCount(hList);
-    for (int i = 0; i < n; i++) {
-        if (!ListView_GetCheckState(hList, i)) continue;
-        wchar_t b[512];
-        ListView_GetItemText(hList, i, 1, b, 512);
-        v.push_back(b);
-    }
-    return v;
+    for (int i = 0; i < n && (size_t)i < g_nameOrig.size(); i++) if (ListView_GetCheckState(hList, i)) v.push_back(g_nameOrig[i]);
+    for (auto& c : g_checked) if (!HasI(g_nameOrig, c)) v.push_back(c);
+    g_checked = v;
 }
 static void SaveSettings() {
-    if (ListView_GetItemCount(hList) > 0) g_checked = CheckedNames();
+    SyncChecked();
     {   // 授權天數：限制 1–365
         int d = _wtoi(GetText(hDays).c_str());
         g_authDays = d < 1 ? 1 : d > 365 ? 365 : d;
@@ -207,7 +210,7 @@ static void LoadSettings() {
 }
 
 // ---------- 外部程式 ----------
-// timeoutMs>0：逾時終止；abortOnStop：g_stop 時終止。回傳 -2 = 逾時、-3 = 已停止。
+// timeoutMs>0：逾時終止（含整棵子程序樹）；abortOnStop：g_stop 時終止。回傳 -2 = 逾時、-3 = 已停止。
 // 多帳號：t_tok 非空時，該執行緒啟動的 gh/git 子程序以 GH_TOKEN 環境變數指定帳號（不動全域 active account）
 static thread_local wstring t_tok;
 struct TokGuard { TokGuard(const wstring& t) { t_tok = t; } ~TokGuard() { t_tok.clear(); } };
@@ -222,7 +225,7 @@ static int Run(const wstring& cmd, std::string* out, DWORD timeoutMs = 120000, b
     si.wShowWindow = SW_HIDE; si.hStdOutput = w; si.hStdError = w; si.hStdInput = nul;
     PROCESS_INFORMATION pi{};
     wstring c = cmd;
-    std::vector<wchar_t> env; DWORD flags = CREATE_NO_WINDOW;
+    std::vector<wchar_t> env; DWORD flags = CREATE_NO_WINDOW | CREATE_SUSPENDED;
     if (!t_tok.empty()) {
         flags |= CREATE_UNICODE_ENVIRONMENT;
         if (wchar_t* e = GetEnvironmentStringsW()) {
@@ -234,9 +237,15 @@ static int Run(const wstring& cmd, std::string* out, DWORD timeoutMs = 120000, b
         }
         wstring tk = L"GH_TOKEN=" + t_tok; env.insert(env.end(), tk.begin(), tk.end()); env.push_back(0); env.push_back(0);
     }
+    // 整棵子程序樹（gh → git → git-remote-https）納入 Job：停止／逾時可一次終止；本程式結束或當掉時系統關閉 Job，也會一併終止
+    HANDLE job = CreateJobObjectW(0, 0);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{}; li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
     BOOL ok = CreateProcessW(0, c.data(), 0, 0, TRUE, flags, env.empty() ? 0 : env.data(), 0, &si, &pi);
     CloseHandle(w); if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
-    if (!ok) { CloseHandle(r); if (out) *out = "無法啟動程式（路徑錯誤？）"; return -1; }
+    if (!ok) { CloseHandle(r); if (job) CloseHandle(job); if (out) *out = "無法啟動程式（路徑錯誤？）"; return -1; }
+    if (job && !AssignProcessToJobObject(job, pi.hProcess)) { CloseHandle(job); job = 0; }   // 納入失敗：退回只終止直接子程序
+    ResumeThread(pi.hThread);
     char buf[4096]; DWORD n, avail;
     ULONGLONG t0 = GetTickCount64();
     int abortRc = 0;
@@ -247,9 +256,19 @@ static int Run(const wstring& cmd, std::string* out, DWORD timeoutMs = 120000, b
         if (!alive) break;
         if (abortOnStop && g_stop) abortRc = -3;
         else if (timeoutMs && GetTickCount64() - t0 > timeoutMs) abortRc = -2;
-        if (abortRc) { TerminateProcess(pi.hProcess, 1); WaitForSingleObject(pi.hProcess, 5000); break; }
+        if (abortRc) {
+            if (job) TerminateJobObject(job, 1); else TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, 5000);
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION ai{};   // 等孫程序也結束並釋放檔案，之後才刪得掉暫存資料夾（最多 5 秒）
+            for (int i = 0; i < 100 && job && QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &ai, sizeof ai, 0) && ai.ActiveProcesses; i++) Sleep(50);
+            break;
+        }
     }
     DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code);
+    if (job) {   // 正常結束：先解除 KILL_ON_JOB_CLOSE 再關閉，不誤殺仍需存活的背景程序（如 git credential helper）
+        li.BasicLimitInformation.LimitFlags = 0; SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
+        CloseHandle(job);
+    }
     CloseHandle(pi.hProcess); CloseHandle(pi.hThread); CloseHandle(r);
     return abortRc ? abortRc : (int)code;
 }
@@ -465,14 +484,14 @@ static void RelScan(wstring gh, std::vector<wstring> all, std::vector<wstring> r
 static void ListRepos(wstring gh) {
     auto accts = Accts();
     if (accts.empty()) accts.push_back(L"");   // 無帳號資訊：沿用 gh 目前帳號（會得到未登入錯誤）
-    auto* v = new std::vector<wstring>; int okAcc = 0; std::vector<wstring> rels;
+    auto* v = new std::vector<wstring>; int okAcc = 0; std::vector<wstring> rels, okv;   // okv：清單抓取成功的帳號
     for (auto& a : accts) {
         wstring tok = a.empty() ? L"" : AcctToken(gh, a);
         if (!a.empty() && tok.empty()) { Log(L"取得帳號 " + a + L" 的授權失敗，略過"); continue; }
         std::string out; int rc;
         { TokGuard g(tok); rc = Run(Q(gh) + L" repo list --limit 1000 --json nameWithOwner,visibility,latestRelease --jq \".[]|[.nameWithOwner,.visibility,(.latestRelease.tagName // \\\"\\\")]|@tsv\"", &out); }
         if (rc != 0) { Log(L"取得專案失敗" + (a.empty() ? L"（請先執行 gh auth login）" : L"（帳號 " + a + L"）") + L"：" + FromU8(out)); continue; }
-        okAcc++;
+        okAcc++; if (!a.empty()) okv.push_back(a);
         std::istringstream is(out); std::string line;
         while (std::getline(is, line)) {
             while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
@@ -490,7 +509,7 @@ static void ListRepos(wstring gh) {
     if (!okAcc) { delete v; PostMessageW(hMain, WM_REPOS, 0, 0); return; }
     Log(L"已取得 " + std::to_wstring(v->size()) + L" 個專案（" + std::to_wstring(okAcc) + L" 個帳號）");
     auto copy = *v;
-    PostMessageW(hMain, WM_REPOS, 0, (LPARAM)v);
+    PostMessageW(hMain, WM_REPOS, (WPARAM)new std::vector<wstring>(okv), (LPARAM)v);
     std::thread(RelScan, gh, copy, rels).detach();   // 背景查詢各專案最新 Release 是否有執行檔
 }
 
@@ -542,22 +561,22 @@ static void Logout(wstring gh, wstring acct) {
     else PostMessageW(hMain, WM_REPOS, 0, (LPARAM) new std::vector<wstring>);   // 清空專案清單
 }
 
-// 只保留最新 keep 份「YYYYMMDD_HHMMSS_name.7z」（含舊格式 YYYYMMDD_name.7z）；檔名需完全吻合，不會動到其他檔案
-static void Prune(const wstring& dir, const wstring& name, int keep) {
-    std::vector<std::pair<wstring, wstring>> files;   // (排序鍵, 檔名)
+// 備份檔名用：owner/repo → owner@repo（'@' 不會出現在 GitHub 帳號與專案名稱，分隔無歧義）
+static wstring FileTag(wstring full) { std::replace(full.begin(), full.end(), L'/', L'@'); return full; }
+
+// 只保留最新 keep 份「YYYYMMDD_HHMMSS_owner@repo.7z」；檔名需完全吻合，不會動到其他檔案。
+// 舊檔名（YYYYMMDD_HHMMSS_repo.7z、YYYYMMDD_repo.7z）不含帳號，無法確認屬於誰，一律不自動刪除
+static void Prune(const wstring& dir, const wstring& tag, int keep) {
+    std::vector<wstring> files;
     std::error_code ec;
     auto digits = [](const wstring& f, size_t from, size_t n) { for (size_t i = from; i < from + n; i++) if (!iswdigit(f[i])) return false; return true; };
     for (auto& e : fs::directory_iterator(dir, ec)) {
         wstring f = e.path().filename().wstring();
-        if (f.size() < 9 + name.size() + 3 || f[8] != L'_' || !digits(f, 0, 8)) continue;
-        if (f.size() == 16 + name.size() + 3 && f[15] == L'_' && digits(f, 9, 6) && f.substr(16) == name + L".7z")
-            files.push_back({ f.substr(0, 8) + f.substr(9, 6), f });            // 新格式
-        else if (f.size() == 9 + name.size() + 3 && f.substr(9) == name + L".7z")
-            files.push_back({ f.substr(0, 8) + L"000000", f });                 // 舊格式（無時間）
+        if (f.size() == 16 + tag.size() + 3 && f[8] == L'_' && f[15] == L'_' && digits(f, 0, 8) && digits(f, 9, 6) && f.substr(16) == tag + L".7z") files.push_back(f);
     }
-    std::sort(files.begin(), files.end(), std::greater<>());   // 新 → 舊
+    std::sort(files.begin(), files.end(), std::greater<>());   // 檔名以時間開頭：新 → 舊
     for (size_t i = keep; i < files.size(); i++)
-        if (fs::remove(fs::path(dir) / files[i].second, ec)) Log(L"  已刪除舊備份：" + files[i].second);
+        if (fs::remove(fs::path(dir) / files[i], ec)) Log(L"  已刪除舊備份：" + files[i]);
 }
 
 static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstring z) {
@@ -569,10 +588,10 @@ static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstri
     };
     for (auto& full : repos) {
         if (g_stop) { Log(L"已停止"); break; }
-        wstring name = full.substr(full.find(L'/') + 1);
-        SYSTEMTIME t; GetLocalTime(&t);   // 檔名：YYYYMMDD_HHMMSS_專案名稱.7z
+        wstring name = full.substr(full.find(L'/') + 1), tag = FileTag(full);
+        SYSTEMTIME t; GetLocalTime(&t);   // 檔名：YYYYMMDD_HHMMSS_帳號@專案名稱.7z
         wchar_t d[32]; swprintf_s(d, L"%04d%02d%02d_%02d%02d%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-        wstring tmp = outDir + L"\\_tmp_" + name, arc = outDir + L"\\" + d + L"_" + name + L".7z";
+        wstring tmp = outDir + L"\\_tmp_" + OwnerOf(full), part = tmp + L"\\~.7z", arc = outDir + L"\\" + d + L"_" + tag + L".7z";
         Log(L"▶ " + full + L"：複製中…");
         fs::remove_all(tmp, ec); fs::remove(arc, ec);
         std::string o;
@@ -582,14 +601,15 @@ static void Backup(std::vector<wstring> repos, wstring outDir, wstring gh, wstri
         if (rc) { Log(L"✘ 複製失敗：" + FromU8(o)); fs::remove_all(tmp, ec); fail++; tally(); continue; }
         Log(L"  壓縮中…");
         o.clear();
-        rc = Run(Q(z) + L" a -t7z -mx=5 " + Q(arc) + L" " + Q(tmp + L"\\" + name), &o, 3600000, true);
+        rc = Run(Q(z) + L" a -t7z -mx=5 " + Q(part) + L" " + Q(tmp + L"\\" + name), &o, 3600000, true);   // 先寫到暫存資料夾，完成才移出：中途結束程式也不留半成品
+        if (rc == 0) { fs::rename(part, arc, ec); if (ec) { rc = 1; o = "無法將壓縮檔移到備份資料夾"; } }
         fs::remove_all(tmp, ec);
-        if (rc) { fs::remove(arc, ec);   // 清掉半成品
+        if (rc) {
             if (rc == -3) { Log(L"已停止"); break; }
             if (rc == -2) o = "逾時（60 分鐘）";
             Log(L"✘ 壓縮失敗：" + FromU8(o)); fail++; tally(); continue; }
         Log(L"✔ 完成：" + arc); ok++;
-        Prune(outDir, name, g_keep);
+        Prune(outDir, tag, g_keep);
         tally();
     }
     Log(L"結束：成功 " + std::to_wstring(ok) + L" / " + std::to_wstring(repos.size()) + (fail ? L"，失敗 " + std::to_wstring(fail) : L""));
@@ -602,7 +622,6 @@ static wstring VisCell(size_t i) {
     if (v == L"公開") return L"☑ 公開"; if (v == L"私人") return L"☐ 私人"; return v;
 }
 static std::map<wstring, wstring> g_rel;   // 專案全名 → Release 執行檔摘要（空＝尚未查詢）
-static std::vector<wstring> g_nameOrig, g_nameNew;   // 專案全名（owner/repo）：原值 / 待套用值
 struct RepoJob { wstring name, newName, vis; };   // vis 為空＝不變更公開狀態；newName 與 name 相同＝不改名
 // 逐一套用公開狀態與改名（先改公開狀態，再改名）；完成後重新載入清單
 static void ApplyJobs(wstring gh, std::vector<RepoJob> todo) {
@@ -618,7 +637,8 @@ static void ApplyJobs(wstring gh, std::vector<RepoJob> todo) {
             Log(L"▶ " + cur + L"：改名為 " + t.newName + L"…");
             wstring np = t.newName.substr(t.newName.find(L'/') + 1);
             int rc = Run(Q(gh) + L" repo rename " + Q(np) + L" -R " + Q(cur) + L" --yes", &o);
-            if (rc) Log(L"✘ 改名失敗：" + FromU8(o)); else Log(L"✔ 已改名：" + cur + L" → " + t.newName);
+            if (rc) Log(L"✘ 改名失敗：" + FromU8(o));
+            else { Log(L"✔ 已改名：" + cur + L" → " + t.newName); PostMessageW(hMain, WM_APP + 23, 0, (LPARAM)new wstring(cur + L"\t" + t.newName)); }
         }
     }
     ListRepos(gh);
@@ -642,12 +662,12 @@ static void DeleteJobs(wstring gh, std::vector<wstring> names) {
     PostMessageW(hMain, WM_APP + 21, (WPARAM)(names.size() - fail) | ((WPARAM)fail << 16), scope);   // 結果摘要
 }
 
-// 下載各專案最新 Release 的 .exe/.msi 到 <dir>\<repo>\；結束後解除忙碌
+// 下載各專案最新 Release 的 .exe/.msi 到 <dir>\<owner>@<repo>\；結束後解除忙碌
 static void RelDownload(wstring gh, std::vector<wstring> names, wstring dir) {
     int ok = 0, fail = 0;
     for (auto& full : names) {
         if (g_stop) { Log(L"已停止"); break; }
-        std::error_code ec; wstring to = dir + L"\\" + full.substr(full.find(L'/') + 1); fs::create_directories(to, ec);
+        std::error_code ec; wstring to = dir + L"\\" + FileTag(full); fs::create_directories(to, ec);
         std::string o; TokGuard g(TokForRepo(gh, full));
         Log(L"▶ " + full + L"：下載中…");
         int rc = Run(Q(gh) + L" release download -R " + Q(full) + L" -D " + Q(to) + L" -p \"*.exe\" -p \"*.msi\" --clobber", &o, 3600000, true);
@@ -728,7 +748,7 @@ static HWND Mk(const wchar_t* cls, const wchar_t* txt, DWORD st, int id, DWORD e
     return CreateWindowExW(ex, cls, txt, WS_CHILD | st, 0, 0, 0, 0, hMain, (HMENU)(INT_PTR)id, 0, 0);
 }
 static std::vector<HWND> g_pg[7];
-// 備份記錄頁：掃描備份資料夾內的 .7z，由新到舊列出（格式 YYYYMMDD_HHMMSS_名稱.7z，或舊格式 YYYYMMDD_名稱.7z）
+// 備份記錄頁：掃描備份資料夾內的 .7z，由新到舊列出（格式 YYYYMMDD_HHMMSS_帳號@名稱.7z；舊格式 YYYYMMDD_HHMMSS_名稱.7z、YYYYMMDD_名稱.7z）
 struct HistRow { wstring key, when, name, size, file; double mb; int grp = 0; };
 static std::vector<HistRow> g_hist; static int g_hCol = 1; static bool g_hAsc = true;   // 預設：專案名稱 → 備份時間（舊到新）
 static std::vector<wstring> HistChecked() {
@@ -802,6 +822,7 @@ static void RefreshHistory() {
             tm = f.substr(9, 2) + L":" + f.substr(11, 2) + L":" + f.substr(13, 2); key = f.substr(0, 8) + f.substr(9, 6);
             name = f.substr(16, f.size() - 19);
         } else name = f.substr(9, f.size() - 12);
+        size_t at = name.find(L'@'); if (at != wstring::npos) name[at] = L'/';   // 新檔名含帳號 → 顯示 owner/repo；舊檔名不含帳號，自成一組
         double mb = (double)e.file_size(ec) / 1048576.0;
         wchar_t sz[32]; swprintf_s(sz, mb >= 1024 ? L"%.2f GB" : L"%.1f MB", mb >= 1024 ? mb / 1024 : mb);
         g_hist.push_back({ key, d + L" " + tm, name, sz, f, mb });
@@ -876,7 +897,7 @@ static void Layout() {
     }
     // 備份記錄頁
     MoveWindow(hHist, x, y, w, H - y - 70, TRUE);
-    ListView_SetColumnWidth(hHist, 3, max(100, w - 200 - 200 - 90 - 24));
+    ListView_SetColumnWidth(hHist, 3, max(100, w - 200 - 260 - 90 - 24));
     MoveWindow(GetDlgItem(hMain, IDC_HIST_REFRESH), x, H - 56, 110, 32, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_HIST_ALL), x + 118, H - 56, 80, 32, TRUE);
     MoveWindow(GetDlgItem(hMain, IDC_HIST_NONE), x + 206, H - 56, 96, 32, TRUE);
@@ -938,23 +959,34 @@ static void DrawItem(DRAWITEMSTRUCT* d) {
 }
 
 // ---------- 排程 ----------
+static void Notify(const wstring& msg);
 static bool StartBackup(bool sched) {
     if (g_run) return false;
-    auto sel = ListView_GetItemCount(hList) > 0 ? CheckedNames() : g_checked;
+    SyncChecked();
     auto skip = [&](const wchar_t* why, const wchar_t* title, UINT icon) {
-        if (sched) Log(wstring(L"⏰ 排程略過：") + why); else MessageBoxW(hMain, why, title, icon);
+        if (sched) { Log(wstring(L"⏰ 排程略過：") + why); Notify(wstring(L"排程備份已略過：") + why); }   // 縮在系統匣時看不到記錄頁，另發通知
+        else MessageBoxW(hMain, why, title, icon);
         return false;
     };
-    if (sel.empty()) return skip(L"請先勾選要備份的專案。", L"提示", MB_ICONINFORMATION);
-    if (!CheckEnv(false, sched)) { if (sched) Log(L"⏰ 排程略過：環境檢查未通過"); return false; }
-    if (g_authTime != 0 && (long long)time(0) - g_authTime > Ttl()) {
+    if (g_checked.empty()) return skip(L"請先勾選要備份的專案。", L"提示", MB_ICONINFORMATION);
+    if (!CheckEnv(false, sched)) return sched ? skip(L"環境檢查未通過，詳見「執行記錄」。", L"環境檢查", MB_ICONWARNING) : false;
+    std::vector<wstring> sel; auto ac = Accts();   // 清單抓取失敗的帳號仍備份；未登入帳號的勾選只保留、不備份
+    for (auto& c : g_checked) if (HasI(g_nameOrig, c) || HasI(ac, OwnerOf(c))) sel.push_back(c);
+    bool expired = g_authTime != 0 && (long long)time(0) - g_authTime > Ttl();
+    if (sched) g_authSkip = expired || !g_authOk || sel.empty();   // 重新登入後當天補跑
+    if (expired) {
         std::thread([gh = GetText(hGh)] { CheckAuth(gh); }).detach();
         return skip(L"GitHub 授權已逾期，需重新登入。", L"授權過期", MB_ICONWARNING);
     }
     if (!g_authOk) return skip(L"尚未登入 GitHub，請先按「登入 GitHub」。", L"提示", MB_ICONWARNING);
+    if (sel.empty()) return skip(L"已勾選專案的所屬帳號尚未登入，請先登入該帳號。", L"提示", MB_ICONWARNING);
     SaveSettings(); g_stop = false; SetBusy(true);
     if (sched) Log(L"⏰ 排程啟動備份");
     else { TabCtrl_SetCurSel(hTab, 2); ShowPage(2); }
+    if (size_t miss = g_checked.size() - sel.size()) {
+        wstring s = L"略過 " + std::to_wstring(miss) + L" 個已勾選專案：所屬帳號未登入";
+        Log(s); if (sched) Notify(s);
+    }
     Log(L"開始備份：共 " + std::to_wstring(sel.size()) + L" 個專案 → " + GetText(hOut));   // 立即顯示
     std::thread(Backup, sel, GetText(hOut), GetText(hGh), GetText(h7z)).detach();
     return true;
@@ -983,11 +1015,19 @@ static void SchedTick() {
     UpdateNext();
     if (!g_schEn || g_run || g_logging) return;
     SYSTEMTIME st; GetLocalTime(&st);
-    if (g_schFreq == 1 && st.wDayOfWeek != (WORD)((g_schDay + 1) % 7)) return;
     int today = st.wYear * 10000 + st.wMonth * 100 + st.wDay;
+    static int warned = 0;   // 授權到期前提醒：每天最多一次
+    long long left = Ttl() - ((long long)time(0) - g_authTime);
+    if (g_authTime != 0 && warned != today && left > 0 && left <= (std::min)(86400LL, Ttl() / 2)) {
+        warned = today;
+        wstring s = L"GitHub 授權將在 " + std::to_wstring(left / 3600 + 1) + L" 小時內到期並自動登出，之後排程備份會停止。請按「帳號管理」→「新增帳號…」重新授權。";
+        Log(L"⏰ " + s); Notify(s);
+    }
+    if (g_schFreq == 1 && st.wDayOfWeek != (WORD)((g_schDay + 1) % 7)) return;
     if (today == g_lastRun || today == g_lastTry) return;
     if (st.wHour * 60 + st.wMinute < g_schHour * 60 + g_schMin) return;
-    g_lastTry = today;                       // 當天只嘗試一次，失敗不重試
+    if (!g_authOk && g_authTime != 0) return;   // 剛啟動，登入狀態尚在確認：下一輪再試（確認未登入時 CheckAuth 會把 g_authTime 歸零）
+    g_lastTry = today;                       // 當天只嘗試一次；因未登入而略過者，重新登入後補跑（見 WM_AUTH）
     if (StartBackup(true)) { g_lastRun = today; SaveSettings(); }
 }
 
@@ -1008,8 +1048,10 @@ static void TrayBalloon(const wchar_t* msg) {
     if (!g_tray) return;
     NOTIFYICONDATAW n{ sizeof n }; n.hWnd = hMain; n.uID = 1; n.uFlags = NIF_INFO;
     wcscpy_s(n.szInfoTitle, L"GitHub 專案備份工具"); wcscpy_s(n.szInfo, msg); n.dwInfoFlags = NIIF_INFO;
-    Shell_NotifyIconW(NIM_MODIFY, &n);
+    if (!Shell_NotifyIconW(NIM_MODIFY, &n)) { g_tray = false; TrayAdd(); Shell_NotifyIconW(NIM_MODIFY, &n); }   // 檔案總管重啟後圖示會消失：補回再送
 }
+// 一定要讓使用者看到的通知：視窗開著或最小化時沒有系統匣圖示，先補上再顯示氣球（僅 UI 執行緒呼叫；訊息須少於 256 字）
+static void Notify(const wstring& msg) { TrayAdd(); TrayBalloon(msg.c_str()); }
 static void Restore() {
     ShowWindow(hMain, IsIconic(hMain) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(hMain);
@@ -1101,7 +1143,7 @@ static void Create() {
     g_pg[4] = { hEnv, Mk(L"BUTTON", L"重新檢查", BS_OWNERDRAW | WS_TABSTOP, IDC_ENV_REFRESH) };
     hHist = Mk(WC_LISTVIEWW, L"", LVS_REPORT | WS_BORDER, IDC_HIST_LIST);
     ListView_SetExtendedListViewStyle(hHist, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-    { const wchar_t* hd[] = { L"備份時間", L"專案名稱", L"大小", L"檔名" }; int wd[] = { 200, 200, 90, 400 };
+    { const wchar_t* hd[] = { L"備份時間", L"專案名稱", L"大小", L"檔名" }; int wd[] = { 200, 260, 90, 400 };
       for (int i = 0; i < 4; i++) { LVCOLUMNW c{ LVCF_WIDTH | LVCF_TEXT, 0, wd[i], (LPWSTR)hd[i] }; ListView_InsertColumn(hHist, i, &c); } }
     g_pg[5] = { hHist, Mk(L"BUTTON", L"重新整理", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_REFRESH), Mk(L"BUTTON", L"全選", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_ALL), Mk(L"BUTTON", L"全不選", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_NONE), Mk(L"BUTTON", L"開啟備份資料夾", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_OPEN), Mk(L"BUTTON", L"刪除所選", BS_OWNERDRAW | WS_TABSTOP, IDC_HIST_DEL) };
     HWND pic = Mk(L"STATIC", L"", SS_BITMAP, IDC_CR_PIC);
@@ -1274,8 +1316,6 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (todo.empty()) { MessageBoxW(h, L"沒有待套用的變更。", L"提示", MB_ICONINFORMATION); break; }
             wstring msg = L"要套用以下變更嗎？\n" + list; if (toPub) msg += L"\n\n公開後，任何人都能看到原始碼與完整提交歷史。";
             if (MessageBoxW(h, msg.c_str(), L"變更專案", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) break;
-            g_checked = CheckedNames();   // 重新載入後保留勾選（改名者換成新名稱）
-            for (auto& c : g_checked) for (auto& t : todo) if (c == t.name) c = t.newName;
             std::thread(ApplyJobs, GetText(hGh), todo).detach(); break; }
         case IDC_DEL: {
             if (g_run) { MessageBoxW(h, L"作業進行中，請稍候再操作。", L"提示", MB_ICONINFORMATION); break; }
@@ -1284,9 +1324,13 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             for (int i = 0, n = ListView_GetItemCount(hList); i < n && (size_t)i < g_nameOrig.size(); i++)
                 if (ListView_GetCheckState(hList, i)) { del.push_back(g_nameOrig[i]); list += L"\n    " + g_nameOrig[i]; }
             if (del.empty()) { MessageBoxW(h, L"請先勾選要刪除的專案。", L"提示", MB_ICONINFORMATION); break; }
+            std::vector<wstring> keep = g_checked;   // 確認視窗開著時 SaveSettings 仍可能併入勾選，先留底
             if (MessageBoxW(h, (L"即將從 GitHub 永久刪除以下專案：\n" + list + L"\n\n刪除後無法復原（含原始碼、議題、發行版）。\n建議先備份。\n\n確定要刪除嗎？").c_str(), L"刪除專案", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) break;
             if (MessageBoxW(h, (L"最後確認：永久刪除 " + std::to_wstring(del.size()) + L" 個專案，無法復原。\n\n仍要執行？").c_str(), L"刪除專案", MB_YESNO | MB_ICONSTOP | MB_DEFBUTTON2) != IDYES) break;
-            g_checked.clear(); g_stop = false; SetBusy(true);
+            // 這裡的勾選只用來挑選要刪除的專案：還原成上次儲存的備份勾選（已刪除者於重新載入清單時移除）
+            g_checked = keep;
+            for (int i = 0, n = ListView_GetItemCount(hList); i < n && (size_t)i < g_nameOrig.size(); i++) ListView_SetCheckState(hList, i, HasI(g_checked, g_nameOrig[i]));
+            g_stop = false; SetBusy(true);
             TabCtrl_SetCurSel(hTab, 2); ShowPage(2);   // 切到執行記錄頁顯示刪除過程
             Log(L"開始刪除：共 " + std::to_wstring(del.size()) + L" 個專案");
             std::thread(DeleteJobs, GetText(hGh), del).detach(); break; }
@@ -1324,12 +1368,17 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         for (size_t i = 0; i < g_nameOrig.size(); i++) if (g_nameOrig[i] == full) { ListView_SetItemText(hList, (int)i, 4, (LPWSTR)res.c_str()); break; }
         if (g_rCol == 4) SortRepos();   // 依此欄排序時，結果陸續到達就即時重排
         return 0; }
+    case WM_APP + 23: {   // 改名成功：勾選與清單原值換成新名稱
+        auto* r = (wstring*)l; size_t t = r->find(L'\t'); wstring a = r->substr(0, t), b = r->substr(t + 1); delete r;
+        SyncChecked();
+        std::replace(g_checked.begin(), g_checked.end(), a, b); std::replace(g_nameOrig.begin(), g_nameOrig.end(), a, b);
+        return 0; }
     case WM_APP + 21: {   // 刪除結果摘要
         int ok = (int)(w & 0xFFFF), fail = (int)(w >> 16);
         if (!fail) { MessageBoxW(h, (L"已刪除 " + std::to_wstring(ok) + L" 個專案。").c_str(), L"刪除專案", MB_ICONINFORMATION); return 0; }
         wstring mt = L"刪除失敗 " + std::to_wstring(fail) + L" 個、成功 " + std::to_wstring(ok) + L" 個。詳見「執行記錄」。";
         if (l) {
-            mt += L"\n\n原因：目前登入的 gh 授權缺少 delete_repo 權限。\n要現在授權嗎？（會開啟瀏覽器，請輸入顯示的驗證碼並同意）";
+            mt += L"\n\n原因：目前登入的 gh 授權缺少 delete_repo 權限。\n要現在授權嗎？（會開啟瀏覽器，請輸入顯示的驗證碼並同意）\n授權後請重新勾選要刪除的專案（清單已還原為備份用的勾選）。";
             if (MessageBoxW(h, mt.c_str(), L"刪除專案", MB_YESNO | MB_ICONWARNING) == IDYES) { g_loginDel = true; std::thread([gh = GetText(hGh)] { Login(gh); g_loginDel = false; }).detach(); }
         } else MessageBoxW(h, mt.c_str(), L"刪除專案", MB_ICONERROR);
         return 0; }
@@ -1348,8 +1397,9 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (IsWindowVisible(hLog)) RedrawWindow(hLog, 0, 0, RDW_INVALIDATE | RDW_UPDATENOW);
         delete s; return 0; }
     case WM_REPOS: {
-        auto* v = (std::vector<wstring>*)l;
+        auto* v = (std::vector<wstring>*)l; auto* ok = (std::vector<wstring>*)w;   // ok：本次清單抓取成功的帳號
         if (v) {
+            SyncChecked();   // 先收下畫面上的勾選，避免重新載入時遺失
             ListView_DeleteAllItems(hList);
             g_visOrig.clear(); g_nameOrig.clear(); if (g_ed) EditDone(false);
             g_rel.clear();
@@ -1363,14 +1413,19 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 ListView_SetItemText(hList, i, 1, (LPWSTR)r.c_str());
                 g_visOrig.push_back(vis); g_visNew = g_visOrig; g_nameOrig.push_back(r); g_nameNew = g_nameOrig;
                 wstring cell = VisCell(i); ListView_SetItemText(hList, i, 2, (LPWSTR)L"開啟網頁"); ListView_SetItemText(hList, i, 3, (LPWSTR)cell.c_str());
-                for (auto& c : g_checked) if (c == r) { ListView_SetCheckState(hList, i, TRUE); break; }
+                if (HasI(g_checked, r)) ListView_SetCheckState(hList, i, TRUE);
                 i++;
             }
+            // 帳號清單已載入卻沒有該專案＝已刪除或在別處改名：移除勾選。帳號未登入或抓取失敗者保留
+            if (ok) g_checked.erase(std::remove_if(g_checked.begin(), g_checked.end(), [&](const wstring& c) { return HasI(*ok, OwnerOf(c)) && !HasI(g_nameOrig, c); }), g_checked.end());
             delete v;
             SortRepos();   // 沿用目前排序
         }
+        delete ok;
         return 0; }
-    case WM_AUTH: { auto* s = (wstring*)l; SetWindowTextW(GetDlgItem(h, IDC_LOGIN), g_authOk ? L"帳號管理" : L"登入 GitHub");
+    case WM_AUTH: {
+            if (g_authOk && g_authSkip) { g_authSkip = false; g_lastTry = 0; }   // 排程先前因未登入而略過：登入後補跑
+            auto* s = (wstring*)l; SetWindowTextW(GetDlgItem(h, IDC_LOGIN), g_authOk ? L"帳號管理" : L"登入 GitHub");
             if (!g_logging) SetWindowTextW(GetDlgItem(h, IDC_AUTH), s->c_str()); delete s; return 0; }
     case WM_CTLCOLORSTATIC:
         if ((HWND)l == GetDlgItem(h, IDC_AUTH)) {
@@ -1404,7 +1459,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         delete v; return 0; }
     case WM_DONE: SetBusy(false); RefreshHistory(); if (!IsWindowVisible(h)) TrayBalloon(L"備份已結束，詳見「執行記錄」。"); return 0;
     case WM_TRAY:
-        if (LOWORD(l) == WM_LBUTTONDBLCLK) Restore();
+        if (LOWORD(l) == WM_LBUTTONDBLCLK || LOWORD(l) == NIN_BALLOONUSERCLICK) Restore();   // 雙擊圖示或點通知
         else if (LOWORD(l) == WM_RBUTTONUP) {
             HMENU mn = CreatePopupMenu();
             AppendMenuW(mn, MF_STRING, 1, L"開啟");
