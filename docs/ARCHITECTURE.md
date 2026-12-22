@@ -82,16 +82,17 @@ flowchart TD
 - 檢查命令列是否含 `/tray`：若同時已啟用排程（`g_schEn`），啟動時不顯示主視窗，直接呼叫 `TrayAdd()` 常駐於系統匣。
 
 ### 4.2 UI 與自繪控制項（L487–L576、L657–L754）
-- **自繪分頁與按鈕**：
-  - `TabProc`（L657–L685）子類化 `WC_TABCONTROLW`，透過裁剪區域與 `RoundRect` 繪製高度 32px 的上圓角彩色分頁，並於底部繪製選中分頁色的底線（色彩表 `C_TAB`）。
-  - `DrawItem`（L547–L576）處理 `BS_OWNERDRAW` 按鈕（色彩表 `C_BTN`），繪製圓角按鈕與按下／停用狀態。
+- **佈景主題**：所有色票集中於 `THEMES` 表（`struct Theme`，含 `isDark`）；狀態色由 `CRun()` / `CWarn()` / `CStop()` 依 `isDark` 決定，實色底上的文字由 `OnColor()` 依亮度選黑或白，深色邊框為白色 10% 疊在卡片色上，其他淡色以 `Mix()` 從主題色推算。`ApplyTheme()` 更新筆刷、清單、RichEdit 後整窗重繪。
+- **自繪**：`PaintMain()` 畫標題、卡片、輸入框與清單外框、版權頁 logo；`TabProc` 畫頁籤；`DrawItem` 畫按鈕、下拉項目、選單、排程時間；`CtlProc` 追蹤懸停並自繪核取方塊與下拉選單；`ListProc` 自繪清單標題列。圓角用 GDI+，以 `Buffered()` 雙緩衝。
+- **系統外觀的處理**：深色標題列用 `DwmSetWindowAttribute`；捲軸用 `SetWindowTheme(DarkMode_Explorer)`；清單格線（`DrawGrid`）畫於 `CDDS_POSTPAINT`；核取方塊由 `SetCheckImages()` 提供依主題與 DPI 產生的狀態圖示清單（`LVSIL_STATE`，順序：未勾選、已勾選），套用主題、DPI 改變及 `ListProc` 收到系統佈景／色彩／DPI 訊息時重建，舊清單隨即銷毀（勾選狀態與點擊仍由系統處理）；時間選擇器深色時由 `DtpProc` 轉換像素顏色；logo 在深色主題加淺色襯底。
+- **高 DPI**：per-monitor v2；尺寸經 `S()` 縮放，`ApplyDpi()` 於建立與 `WM_DPICHANGED` 時重建字型。
 - **五個分頁（由 `g_pg[5]` 管理顯示切換）**：
-  1. **專案備份（index 0）**：`WC_LISTVIEWW`（`LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES`，`NM_CUSTOMDRAW` 依公開狀態著色：公開紅、私人綠、內部藍）顯示「序號」「專案名稱（雙擊改名）」「公開狀態（勾選＝公開）」三欄；公開狀態以 `☑ 公開／☐ 私人` 呈現，`NM_CLICK` 點該格只切換待套用值（`g_visNew`），`NM_DBLCLK` 點名稱格以 `BeginEdit()` 就地編輯（`g_nameNew`），待套用的格子以黃底標示；`LVN_COLUMNCLICK` 點標題由 `SortRepos()` 排序（名稱或公開狀態，勾選與待套用值隨列重排、序號重編）；按橘色「設定」鈕（`IDC_VIS_SET`）並確認後，`ApplyJobs()` 於背景先執行 `gh repo edit <repo> --visibility <v> --accept-visibility-change-consequences`，再執行 `gh repo rename <新名> -R <舊全名> --yes`，最後呼叫 `ListRepos()` 重新載入（勾選框在序號欄；名稱在 subitem 1，`CheckedNames()` 由此欄讀取；狀態在 subitem 2），搭配重新整理、全選、全不選、開始備份、停止按鈕。
+  1. **專案備份（index 0）**：`WC_LISTVIEWW`（`LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT`，`NM_CUSTOMDRAW` 依公開狀態著色：公開紅、私人綠、內部藍）顯示「序號」「專案名稱（雙擊改名）」「公開狀態（勾選＝公開）」三欄；公開狀態以 `☑ 公開／☐ 私人` 呈現，`NM_CLICK` 點該格只切換待套用值（`g_visNew`），`NM_DBLCLK` 點名稱格以 `BeginEdit()` 就地編輯（`g_nameNew`），待套用的格子以黃底標示；`LVN_COLUMNCLICK` 點標題由 `SortRepos()` 排序（名稱或公開狀態，勾選與待套用值隨列重排、序號重編）；按橘色「設定」鈕（`IDC_VIS_SET`）並確認後，`ApplyJobs()` 於背景先執行 `gh repo edit <repo> --visibility <v> --accept-visibility-change-consequences`，再執行 `gh repo rename <新名> -R <舊全名> --yes`，最後呼叫 `ListRepos()` 重新載入（勾選框在序號欄；名稱在 subitem 1，`CheckedNames()` 由此欄讀取；狀態在 subitem 2），搭配重新整理、全選、全不選、開始備份、停止按鈕。
   2. **設定（index 1）**：備份資料夾（含 `SHBrowseForFolderW` 瀏覽按鈕）、`git` / `gh` / `7z` 路徑（各有「瀏覽…」按鈕，以 `GetOpenFileNameW` 選 `.exe`）、授權有效天數（1–365）、保留備份份數（1–999）、開機自動啟動核取方塊、儲存設定、檢查環境。
   3. **執行記錄（index 2）**：`RICHEDIT50W`（`Msftedit.dll`），啟用 `EM_AUTOURLDETECT` 與 `EN_LINK`，在 `WM_NOTIFY` 攔截滑鼠左鍵放開事件並用 `ShellExecuteW` 開啟 `https://` 網址；切至該頁時強制 `EM_SCROLLCARET` 與 `RedrawWindow`。
   4. **排程（index 3）**：啟用排程核取方塊、頻率（每日／每週）、星期（週一～週日）、時間（`SysDateTimePick32`，格式 `HH:mm`）、下次執行時間預覽文字、立即執行備份按鈕。
   5. **環境需求（index 4）**：4 欄 `WC_LISTVIEWW`（項目、用途、狀態、版本／位置／說明），切入該頁或點擊「重新檢查」時觸發 `StartEnvScan()`。
-  6. **備份記錄（index 5）**：`WC_LISTVIEWW`（`LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES`，可多選）列出備份資料夾內的 `.7z`。`RefreshHistory()` 掃描目錄後交給 `FillHistory()` 排序並填入，於切頁、手動重新整理與 `WM_DONE` 時呼叫。預設排序為「專案名稱 A→Z、備份時間舊到新」；`LVN_COLUMNCLICK` 點標題切換主排序與升降（標題顯示 `HDF_SORTUP/DOWN` 箭頭），同值時仍依專案名稱、時間。`NM_CUSTOMDRAW` 依專案名稱以 7 色循環著底色。按鈕：重新整理、全選、全不選、開啟備份資料夾、刪除所選（亦可按 Delete 鍵）；`DeleteHistory()` 確認後以 `SHFileOperationW`（`FOF_ALLOWUNDO`）將已勾選檔案移到資源回收筒。
+  6. **備份記錄（index 5）**：`WC_LISTVIEWW`（`LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT`，可多選）列出備份資料夾內的 `.7z`。`RefreshHistory()` 掃描目錄後交給 `FillHistory()` 排序並填入，於切頁、手動重新整理與 `WM_DONE` 時呼叫。預設排序為「專案名稱 A→Z、備份時間舊到新」；`LVN_COLUMNCLICK` 點標題切換主排序與升降（標題顯示 `HDF_SORTUP/DOWN` 箭頭），同值時仍依專案名稱、時間。`NM_CUSTOMDRAW` 依專案名稱以 7 色循環著底色。按鈕：重新整理、全選、全不選、開啟備份資料夾、刪除所選（亦可按 Delete 鍵）；`DeleteHistory()` 確認後以 `SHFileOperationW`（`FOF_ALLOWUNDO`）將已勾選檔案移到資源回收筒。
   7. **版權（index 6）**：三列：「作　　者：嘸用」、「授權說明：」（`SysLink`，兩行，連到 `https://web.ija.one`）、「專案網址：」（`SysLink` 連到 `https://github.com/mybobtw`）；右下角顯示 bob.tw logo（`bob-logo.bmp`，`app.rc` 內嵌 `BITMAP` 資源 id 2，`IDC_CR_PIC`）；連結使用 `ICC_LINK_CLASS`，`NM_CLICK` / `NM_RETURN` → `ShellExecuteW`。標籤欄寬以 `GetTextExtentPoint32W` 量測，內容欄左移 14px 留間距。頁籤寬度 72 → 64 以容納 7 個頁籤。
 - **全域頂部列**：不屬於任何分頁，常駐顯示認證狀態 `IDC_AUTH`、桃紅色 `登入 GitHub` / `登出 GitHub` 按鈕（`IDC_LOGIN`）與 Logo 圖示（`IDC_LOGO`）。
 

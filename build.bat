@@ -14,5 +14,5 @@ set /a MMDD=(1%M%-100)*100+(1%D%-100), HM=(1%H%-100)*100+(1%N%-100), SS=1%S%-100
 >> version.h echo #define BUILD_VER_NUM %Y%,%MMDD%,%HM%,%SS%
 if not exist build mkdir build
 call "%P%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
-rc /nologo app.rc && cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE main.cpp app.res /Fe:build\github_repo_backup_x64.exe /link /MACHINE:X64 /MANIFEST:EMBED /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib shell32.lib ole32.lib advapi32.lib comdlg32.lib 2>&1
+rc /nologo app.rc && cl /nologo /EHsc /std:c++17 /utf-8 /O2 /MT /W4 /DUNICODE /D_UNICODE main.cpp app.res /Fe:build\github_repo_backup_x64.exe /link /MACHINE:X64 /MANIFEST:EMBED /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib shell32.lib ole32.lib advapi32.lib comdlg32.lib gdiplus.lib uxtheme.lib dwmapi.lib 2>&1
 del /q main.obj app.res version.h 2>nul
