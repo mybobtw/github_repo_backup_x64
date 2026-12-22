@@ -10,7 +10,7 @@
 
 | 檔案 / 目錄 | 用途說明 |
 | --- | --- |
-| `src\main.cpp` | 核心程式（約 1450 行），涵蓋 Win32 UI、XML 設定、外部程式呼叫、備份與排程邏輯 |
+| `src\main.cpp` | 核心程式（約 2000 行），涵蓋 Win32 UI、XML 設定、外部程式呼叫、備份與排程邏輯 |
 | `build.bat` | MSVC 建置腳本，編譯 `src\app.rc` 與 `src\main.cpp` 產出獨立執行檔 |
 | `src\app.rc` | 資源腳本，嵌入圖示資源 `1 ICON "github-one.ico"`、logo 點陣圖 `2 BITMAP "bob-logo.bmp"` 與 `VERSIONINFO` 版本資源（引入由 `build.bat` 產生的 `version.h`） |
 | `src\bob-logo.bmp` | 版權頁 bob.tw logo（220x220，背景已轉為視窗底色 RGB 240,240,240），由 `app.rc` 以 `2 BITMAP` 內嵌；原圖 `Bob.tw-logo.webp` 不在倉庫內 |
@@ -36,6 +36,7 @@
    - 連結系統函式庫：`user32.lib`、`gdi32.lib`、`comctl32.lib`、`shell32.lib`、`ole32.lib`、`advapi32.lib`、`comdlg32.lib`。
    - 透過 `#pragma comment(linker, ...)` 啟用 `Microsoft.Windows.Common-Controls` 6.0.0.0；`/MANIFEST:EMBED` 將 manifest（`asInvoker`、Common Controls v6）內嵌於 exe，單獨散佈 exe 也有視覺樣式。
    - 除 `Msftedit.dll`（於執行期以 `LoadLibraryW` 載入 RichEdit 控制項）外，無其他第三方 C++ 函式庫相依。
+3. 僅在建置成功後以 `certutil` 產生 `build\github_repo_backup_x64.exe.sha256`（`sha256sum` 格式）；失敗時刪除舊檔並回傳 exit code 1。
 
 ---
 
@@ -149,7 +150,7 @@ flowchart TD
 - **開啟網頁欄**：清單第 3 欄，`NM_CLICK` 子項 2 以 `ShellExecuteW` 開 `https://github.com/<owner/repo>`。
 - **Release 執行檔**：`ListRepos` 取得 `latestRelease`，`RelScan` 背景查詢 assets（`.exe`/`.msi`），結果 `WM_APP + 22` → `g_rel` → 清單第 5 欄；`IDC_REL` 確認後由 `RelDownload` 以 `gh release download -p` 下載。
 - **上次更新欄**：清單第 6 欄（子項 5）。`ListRepos` 在同一次 `gh repo list` 取得 `pushedAt`，由 `LocalDate()` 轉成本地時間 `YYYY-MM-DD HH:mm`，經 `WM_REPOS` 清單列第三段傳給 UI，存於 `g_pushed`（與 `g_nameOrig` 同索引，`SortRepos()` 一併重排）。沒有日期者顯示「—」，排序時固定排最後；時間相同依名稱。
-- **Clone URL 欄**：清單第 7 欄（子項 6，最後一欄，不可排序）。`CloneUrl()` 由 `nameWithOwner`（`g_nameOrig`）組出 `https://github.com/<owner>/<repo>.git`，不另呼叫 `gh`；`WM_REPOS`、`SortRepos()`、改名成功（`WM_APP + 23`）時填入。其後第 8 欄（子項 7）為複製圖示（Segoe MDL2 Assets `U+E8C8`，寬 44）。`NM_CLICK` 子項 6、7 以 `CopyText()`（與登入驗證碼共用）複製到剪貼簿並 `Log()`。欄寬固定 360（96 DPI）；名稱欄寬為 `max(min(可用寬, 360), 可用寬 − 360)`，不足時橫向捲動。
+- **Clone URL 欄**：清單第 7 欄（子項 6，不可排序）。`CloneUrl()` 由 `nameWithOwner`（`g_nameOrig`）組出 `https://github.com/<owner>/<repo>.git`，不另呼叫 `gh`；`WM_REPOS`、`SortRepos()`、改名成功（`WM_APP + 23`）時填入。其後第 8 欄（子項 7）為複製圖示（Segoe MDL2 Assets `U+E8C8`，寬 44，置中 `LVCFMT_CENTER`）。`NM_CLICK` 子項 6、7 以 `CopyText()`（與登入驗證碼共用）複製到剪貼簿並 `Log()`。欄寬固定 360（96 DPI）；名稱欄寬為 `max(min(可用寬, 360), 可用寬 − 360)`，不足時橫向捲動。
 - **刪除專案**：`IDC_DEL` → 兩次確認 → `SetBusy(true)`、切到「執行記錄」→ 背景 `DeleteJobs` 逐一執行 `gh repo delete <owner/repo> --yes` → 結束後 `ListRepos`、`WM_DONE`，並以 `WM_APP + 21` 回報摘要；缺 `delete_repo` 時可選擇以 `Login`（`g_loginDel`，加 `-s delete_repo`）授權。
 - **單一執行個體**：`wWinMain` 以 `Local\github_repo_backup_x64_SingleInstance` mutex 判斷，重複開啟時提示並喚回既有視窗。
 - **建置**：只用 `build.bat`（cmd），不使用 PowerShell。
