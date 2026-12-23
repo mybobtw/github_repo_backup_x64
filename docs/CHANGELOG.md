@@ -244,3 +244,9 @@
 
 ## 42. 複製圖示置中
 - 複製圖示欄改為置中對齊（`LVCFMT_CENTER`）。
+
+## 2026-12-23
+
+- `src\main.cpp`：複製 Clone URL 後在游標旁顯示提示訊息。
+- `src\app.rc`：版本資訊加入 `CompanyName`、`LegalCopyright`、`Comments`。
+- `build.bat`：建置後以 `GitHubRepoBackup Self-Signed` 憑證簽章（含時間戳記），再產生 SHA256；找不到憑證時只警告、不簽章。
