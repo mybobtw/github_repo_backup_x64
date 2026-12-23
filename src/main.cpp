@@ -1562,6 +1562,7 @@ static void Create() {
     LVCOLUMNW c5{ LVCF_WIDTH | LVCF_TEXT, 0, 150, (LPWSTR)L"上次更新" }; ListView_InsertColumn(hList, 5, &c5);
     LVCOLUMNW c6{ LVCF_WIDTH | LVCF_TEXT, 0, 360, (LPWSTR)L"Clone URL" }; ListView_InsertColumn(hList, 6, &c6);   // 點一下複製
     LVCOLUMNW c7{ LVCF_WIDTH | LVCF_TEXT | LVCF_FMT, LVCFMT_CENTER, 44, (LPWSTR)L"" }; ListView_InsertColumn(hList, 7, &c7);   // 複製圖示按鈕
+    int order[] = { 0, 1, 2, 3, 4, 5, 7, 6 }; ListView_SetColumnOrderArray(hList, 8, order);   // 複製圖示顯示在 Clone URL 前面
     g_pg[0] = { hList };
     const struct { int id; const wchar_t* t; } bt[] = { { IDC_REFRESH, L"重新整理" }, { IDC_ALL, L"全選" }, { IDC_NONE, L"全不選" },
                                                           { IDC_START, L"開始備份" }, { IDC_STOP, L"停止" }, { IDC_VIS_SET, L"設定" }, { IDC_DEL, L"刪除專案" }, { IDC_REL, L"下載 Release" } };
