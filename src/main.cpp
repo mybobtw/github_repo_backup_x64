@@ -396,6 +396,28 @@ static bool CopyText(HWND owner, const wstring& s) {
     CloseClipboard();
     return ok;
 }
+// 游標旁的氣泡提示，1.5 秒後自動消失（計時器 ID 2）
+static HWND hTip;
+static TTTOOLINFOW TipInfo(const wchar_t* text) {
+    TTTOOLINFOW t{}; t.cbSize = TTTOOLINFOW_V2_SIZE; t.uFlags = TTF_TRACK | TTF_ABSOLUTE; t.hwnd = hMain; t.uId = 1; t.lpszText = (LPWSTR)text;
+    return t;
+}
+static void HideTip() {
+    KillTimer(hMain, 2);
+    TTTOOLINFOW t = TipInfo(L""); SendMessageW(hTip, TTM_TRACKACTIVATE, FALSE, (LPARAM)&t);
+}
+static void ShowTip(const wchar_t* text) {
+    TTTOOLINFOW t = TipInfo(text);
+    if (!hTip) {
+        hTip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, 0, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, 0, 0, 0, 0, hMain, 0, 0, 0);
+        SendMessageW(hTip, TTM_ADDTOOLW, 0, (LPARAM)&t);
+    }
+    POINT p; GetCursorPos(&p);
+    SendMessageW(hTip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&t);
+    SendMessageW(hTip, TTM_TRACKPOSITION, 0, MAKELPARAM(p.x + 12, p.y + 16));
+    SendMessageW(hTip, TTM_TRACKACTIVATE, TRUE, (LPARAM)&t);
+    SetTimer(hMain, 2, 1500, 0);
+}
 static wstring Q(const wstring& s) { return L"\"" + s + L"\""; }
 
 // 已登入帳號清單（多帳號）
@@ -1730,7 +1752,9 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (hti.iSubItem == 2) { wstring u = L"https://github.com/" + g_nameOrig[hti.iItem]; ShellExecuteW(0, L"open", u.c_str(), 0, 0, SW_SHOWNORMAL); return 0; }   // 開啟網頁
             if ((hti.iSubItem == 6 || hti.iSubItem == 7) && (size_t)hti.iItem < g_nameOrig.size()) {   // Clone URL 或複製圖示 → 複製到剪貼簿
                 wstring u = CloneUrl(g_nameOrig[hti.iItem]);
-                Log((CopyText(h, u) ? L"✔ 已複製 Clone URL：" : L"✘ 無法複製到剪貼簿：") + u); return 0;
+                bool ok = CopyText(h, u);
+                Log((ok ? L"✔ 已複製 Clone URL：" : L"✘ 無法複製到剪貼簿：") + u);
+                ShowTip(ok ? L"✔ 已複製 Clone URL" : L"✘ 無法複製到剪貼簿"); return 0;
             }
             if (hti.iSubItem != 3) return 0;
             if (g_run) { MessageBoxW(h, L"備份進行中，請稍後再變更。", L"提示", MB_ICONINFORMATION); return 0; }
@@ -1754,7 +1778,7 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (((NMHDR*)l)->idFrom == IDC_TAB && ((NMHDR*)l)->code == TCN_SELCHANGE) ShowPage(TabCtrl_GetCurSel(hTab));
         else if (((NMHDR*)l)->idFrom == IDC_SCH_TIME && ((NMHDR*)l)->code == DTN_DATETIMECHANGE) SchChanged();
         return 0;
-    case WM_TIMER: if (w == 1) SchedTick(); return 0;
+    case WM_TIMER: if (w == 1) SchedTick(); else if (w == 2) HideTip(); return 0;
     case WM_COMMAND:
         switch (LOWORD(w)) {
         case IDC_THEME:
