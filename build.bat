@@ -23,7 +23,7 @@ if not defined OK exit /b 1
 rem Sign with the self-signed cert in CurrentUser\My; skip on machines without it. Sign before hashing.
 set "CERT=GitHubRepoBackup Self-Signed"
 certutil -user -store My "%CERT%" >nul 2>&1
-if errorlevel 1 (
+if !errorlevel! neq 0 (
     echo WARNING: certificate "%CERT%" not found, exe is NOT signed.
 ) else (
     signtool sign /q /fd sha256 /n "%CERT%" /tr http://timestamp.digicert.com /td sha256 "%EXE%" || exit /b 1
