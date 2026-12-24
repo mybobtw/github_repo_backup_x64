@@ -251,3 +251,7 @@
 - `src\app.rc`：版本資訊加入 `CompanyName`、`LegalCopyright`、`Comments`。
 - `build.bat`：建置後以 `GitHubRepoBackup Self-Signed` 憑證簽章（含時間戳記），再產生 SHA256；找不到憑證時只警告、不簽章。
 - `src\main.cpp`：複製圖示欄移到「Clone URL」欄前面。
+
+## 43. 專案清單 Ctrl／Shift 選取
+- Ctrl＋點列：切換該列勾選。Shift＋點列：從上次點的列到這一列全部勾選（排序後仍以同一專案為起點）。
+- 按著 Ctrl／Shift 點擊時，不會開網頁、切換公開狀態或複製網址。

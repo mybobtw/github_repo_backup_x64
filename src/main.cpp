@@ -1750,6 +1750,21 @@ static LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             auto* ia = (NMITEMACTIVATE*)l;
             LVHITTESTINFO hti{}; hti.pt = ia->ptAction;
             if (ListView_SubItemHitTest(hList, &hti) < 0 || hti.iItem < 0 || (size_t)hti.iItem >= g_visNew.size()) return 0;
+            // Ctrl：切換該列勾選；Shift：從上次點的列勾選到這一列。按著修飾鍵時不觸發各欄動作。
+            static wstring anchor;   // 存專案名稱，排序後仍指向同一專案
+            if ((size_t)hti.iItem < g_nameOrig.size()) {
+                wstring from = anchor; anchor = g_nameOrig[hti.iItem];
+                if (ia->uKeyFlags & LVKF_SHIFT) {
+                    int k = hti.iItem;
+                    for (int i = 0; i < (int)g_nameOrig.size(); i++) if (g_nameOrig[i] == from) { k = i; break; }
+                    for (int i = min(k, hti.iItem); i <= max(k, hti.iItem); i++) ListView_SetCheckState(hList, i, TRUE);
+                    anchor = from.empty() ? anchor : from; return 0;
+                }
+                if (ia->uKeyFlags & LVKF_CONTROL) {
+                    if (!(hti.flags & LVHT_ONITEMSTATEICON)) ListView_SetCheckState(hList, hti.iItem, !ListView_GetCheckState(hList, hti.iItem));   // 點在勾選框上時控制項已自行切換
+                    return 0;
+                }
+            }
             if (hti.iSubItem == 2) { wstring u = L"https://github.com/" + g_nameOrig[hti.iItem]; ShellExecuteW(0, L"open", u.c_str(), 0, 0, SW_SHOWNORMAL); return 0; }   // 開啟網頁
             if ((hti.iSubItem == 6 || hti.iSubItem == 7) && (size_t)hti.iItem < g_nameOrig.size()) {   // Clone URL 或複製圖示 → 複製到剪貼簿
                 wstring u = CloneUrl(g_nameOrig[hti.iItem]);

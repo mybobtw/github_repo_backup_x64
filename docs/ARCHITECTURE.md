@@ -151,6 +151,7 @@ flowchart TD
 - **開啟網頁欄**：清單第 3 欄，`NM_CLICK` 子項 2 以 `ShellExecuteW` 開 `https://github.com/<owner/repo>`。
 - **Release 執行檔**：`ListRepos` 取得 `latestRelease`，`RelScan` 背景查詢 assets（`.exe`/`.msi`），結果 `WM_APP + 22` → `g_rel` → 清單第 5 欄；`IDC_REL` 確認後由 `RelDownload` 以 `gh release download -p` 下載。
 - **上次更新欄**：清單第 6 欄（子項 5）。`ListRepos` 在同一次 `gh repo list` 取得 `pushedAt`，由 `LocalDate()` 轉成本地時間 `YYYY-MM-DD HH:mm`，經 `WM_REPOS` 清單列第三段傳給 UI，存於 `g_pushed`（與 `g_nameOrig` 同索引，`SortRepos()` 一併重排）。沒有日期者顯示「—」，排序時固定排最後；時間相同依名稱。
+- **Ctrl／Shift 勾選**：清單的 `NM_CLICK` 依 `uKeyFlags` 處理；Ctrl 切換該列勾選，Shift 從起點列勾選到該列。起點以專案名稱記錄，排序後仍有效。
 - **Clone URL 欄**：清單第 7 欄（子項 6，不可排序）。`CloneUrl()` 由 `nameWithOwner`（`g_nameOrig`）組出 `https://github.com/<owner>/<repo>.git`，不另呼叫 `gh`；`WM_REPOS`、`SortRepos()`、改名成功（`WM_APP + 23`）時填入。其後第 8 欄（子項 7）為複製圖示（Segoe MDL2 Assets `U+E8C8`，寬 44，置中 `LVCFMT_CENTER`）。畫面上以 `ListView_SetColumnOrderArray` 將子項 7 排在子項 6 前面，子項編號不變。`NM_CLICK` 子項 6、7 以 `CopyText()`（與登入驗證碼共用）複製到剪貼簿並 `Log()`，再由 `ShowTip()` 在游標旁顯示追蹤式 tooltip（成功／失敗訊息），計時器 ID 2 於 1.5 秒後由 `HideTip()` 關閉。欄寬固定 360（96 DPI）；名稱欄寬為 `max(min(可用寬, 360), 可用寬 − 360)`，不足時橫向捲動。
 - **刪除專案**：`IDC_DEL` → 兩次確認 → `SetBusy(true)`、切到「執行記錄」→ 背景 `DeleteJobs` 逐一執行 `gh repo delete <owner/repo> --yes` → 結束後 `ListRepos`、`WM_DONE`，並以 `WM_APP + 21` 回報摘要；缺 `delete_repo` 時可選擇以 `Login`（`g_loginDel`，加 `-s delete_repo`）授權。
 - **單一執行個體**：`wWinMain` 以 `Local\github_repo_backup_x64_SingleInstance` mutex 判斷，重複開啟時提示並喚回既有視窗。
