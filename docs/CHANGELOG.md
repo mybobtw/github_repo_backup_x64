@@ -299,3 +299,7 @@
 - `run_cmd()` 與 `login()` 移除 `CREATE_SUSPENDED` / `ResumeThread`，改為正常建立子程序後立即納入 Job Object。
 - `Cargo.toml` Release 改為 `strip = "debuginfo"`。
 - 全面重構所有 `UI.with(...)` 借用範圍（`show_page`、`load_settings`、`save_settings`、`WM_REPOS`、`sort_repos`、`fill_history` 等），確保釋放 `RefCell` 借用後才呼叫 Win32 視窗訊息 API，並將 `DRAW_ACCTS` 獨立隔離、新增 `std::panic::set_hook` 記錄與提示，徹底修復真實桌面啟動時因 `NM_CUSTOMDRAW` 同步重入導致 `0xc0000409` 閃退的問題。
+
+### 49. 修復 exFAT 磁碟上備份暫存目錄含唯讀 `.git` 檔無法刪除導致後續備份失敗
+- `src\runner.rs` 新增 `remove_dir_all_force()`：遞迴清除檔案唯讀屬性（如 `git clone` 產生的 `.git\objects\pack\*.pack/*.idx/*.rev`）後再刪除，並含 3 次 100 ms 短暫鎖檔重試，解決 Rust `std::fs::remove_dir_all()` 在 exFAT 磁碟無法刪除唯讀檔導致殘留 `_tmp_<owner>` 進而讓下次 `gh repo clone` 失敗的問題。
+- 新增單元測試 `remove_dir_all_force_deletes_readonly_tree` 實測驗證唯讀 `.git\objects\pack` 樹狀目錄清除。

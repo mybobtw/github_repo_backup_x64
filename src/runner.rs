@@ -1167,6 +1167,48 @@ fn prune(dir: &Path, tag: &str, keep: usize) {
     }
 }
 
+// 強制遞迴刪除目錄（Windows 上 git clone 產生的 .git/objects/pack/* 為唯讀檔，std::fs::remove_dir_all 會失敗）
+pub fn remove_dir_all_force(path: &Path) -> std::io::Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    fn clear_and_remove(p: &Path) -> std::io::Result<()> {
+        let meta = match fs::symlink_metadata(p) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if meta.permissions().readonly() {
+            let mut perms = meta.permissions();
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(p, perms);
+        }
+        if meta.file_type().is_dir() {
+            for entry in fs::read_dir(p)? {
+                let entry = entry?;
+                clear_and_remove(&entry.path())?;
+            }
+            fs::remove_dir(p)
+        } else {
+            fs::remove_file(p)
+        }
+    }
+
+    let mut last_err = None;
+    for attempt in 0..3 {
+        match clear_and_remove(path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt < 2 {
+                    unsafe { Sleep(100) };
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap())
+}
+
 pub fn backup(repos: Vec<String>, out_dir: String, gh: String, z: String) {
     let _bg = BgGuard::new();
     let base_dir = PathBuf::from(&out_dir);
@@ -1199,7 +1241,9 @@ pub fn backup(repos: Vec<String>, out_dir: String, gh: String, z: String) {
         let arc = base_dir.join(format!("{}_{}.7z", stamp, tag));
 
         log_msg(format!("▶ {}：複製中…", full));
-        let _ = fs::remove_dir_all(&tmp);
+        if let Err(e) = remove_dir_all_force(&tmp) {
+            log_msg(format!("  警告：清除舊暫存資料夾失敗（{}）：{}", tmp.display(), e));
+        }
         let _ = fs::remove_file(&arc);
 
         let mut o = String::new();
@@ -1214,7 +1258,7 @@ pub fn backup(repos: Vec<String>, out_dir: String, gh: String, z: String) {
         };
         if rc == -3 {
             log_msg("已停止");
-            let _ = fs::remove_dir_all(&tmp);
+            let _ = remove_dir_all_force(&tmp);
             break;
         }
         if rc == -2 {
@@ -1222,7 +1266,7 @@ pub fn backup(repos: Vec<String>, out_dir: String, gh: String, z: String) {
         }
         if rc != 0 {
             log_msg(format!("✘ 複製失敗：{}", o));
-            let _ = fs::remove_dir_all(&tmp);
+            let _ = remove_dir_all_force(&tmp);
             fail += 1;
             tally(ok, fail);
             continue;
@@ -1240,7 +1284,9 @@ pub fn backup(repos: Vec<String>, out_dir: String, gh: String, z: String) {
             rc = 1;
             o = "無法將壓縮檔移到備份資料夾".to_string();
         }
-        let _ = fs::remove_dir_all(&tmp);
+        if let Err(e) = remove_dir_all_force(&tmp) {
+            log_msg(format!("  警告：清除暫存資料夾失敗（{}）：{}", tmp.display(), e));
+        }
         if rc != 0 {
             if rc == -3 {
                 log_msg("已停止");
@@ -1501,5 +1547,21 @@ mod tests {
         assert_eq!(&s[13..14], ":");
         assert_eq!(local_date(""), "");
         assert_eq!(local_date("invalid"), "");
+    }
+
+    #[test]
+    fn remove_dir_all_force_deletes_readonly_tree() {
+        // 於 target/（與工作區同磁碟，可覆蓋 exFAT / NTFS）建立含唯讀 .git/objects/pack 結構進行驗證
+        let root = PathBuf::from("target").join(format!("_gh_bak_ro_test_{}", std::process::id()));
+        let pack_dir = root.join("repo").join(".git").join("objects").join("pack");
+        fs::create_dir_all(&pack_dir).unwrap();
+        let f = pack_dir.join("pack-test.idx");
+        fs::write(&f, b"readonly git pack").unwrap();
+        let mut p = fs::metadata(&f).unwrap().permissions();
+        p.set_readonly(true);
+        fs::set_permissions(&f, p).unwrap();
+
+        remove_dir_all_force(&root).unwrap();
+        assert!(!root.exists());
     }
 }
