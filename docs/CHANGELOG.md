@@ -258,3 +258,44 @@
 
 ## 44. 修正無簽章憑證時建置失敗
 - `certutil` 找不到憑證時回傳負值，`if errorlevel 1` 判斷不到。改為 `if !errorlevel! neq 0`，找不到憑證時只警告、不簽章，並照常產生 SHA256。
+
+---
+
+## 2026-12-27
+
+### 45. 模組化重構與 P0／P1 穩定性、安全性、效能全面修正
+- **模組化拆分（P2）**：
+  - 將原本單檔 2,055 行的 `src\main.cpp` 拆分為 `src\app.h`、`src\theme.h`、`src\theme.cpp`、`src\settings.cpp`、`src\runner.cpp`、`src\main.cpp`。
+  - 將 `WM_APP + 20..23` 與 ListView 分頁／欄位索引及固定欄寬抽離為具名常數（`PageIdx`、`RepoCol`、`HistCol`、`W_COL_*`），消除 magic numbers。
+  - 更新 `build.bat` 編譯所有 `.cpp` 模組並自動清除 `build\*.obj`，`/W4` 層級 0 警告通過。
+- **高優先缺陷修正（P0）**：
+  - `IDC_VIS_SET` / `ApplyJobs()` 補上 `g_run` 防呆、`SetBusy(true)`、切換至「執行記錄」頁與結束時 `WM_DONE`，並在 `repo edit` 與 `repo rename` 之間呼叫 `o.clear()` 避免輸出混雜。
+  - 重寫 `Q()` 命令列跳脫函式以符合 Windows `CommandLineToArgvW` 規則，正確處理尾端反斜線（如 `D:\`、`D:\GitHubBackup\`）與內含雙引號；備份與下載子路徑改以 `fs::path` 組合。
+  - 修正多帳號新增登入時 `WM_CODE` 誤將 `g_authOk` 設為 `false` 的問題；`Logout()` 登出單一帳號時不再誤重設其餘帳號的授權有效起點。
+  - `Login()` 納入 Job Object，新增 15 分鐘逾時與手動取消機制（登入期間點擊右上角按鈕可詢問取消），避免瀏覽器未完成驗證時永久鎖死。
+- **效能、資源與安全強化（P1）**：
+  - 移除 `WM_REPOS` 迴圈內的 $O(N^2)$ `vector` 整份複製；`WM_RENAMED` 改為不分大小寫比對替換。
+  - 專案清單 `NM_CUSTOMDRAW` 改於 `CDDS_PREPAINT` 快取單次 `Accts()`，避免每個子格重繪重複鎖 mutex。
+  - 為 `EnvScan` 與 `RelScan` 加入原子世代編號（`g_envGen`、`g_relGen`），防止重複切換分頁或連按重新整理時舊任務互相覆寫或濫用 API。
+  - 新增 `BgGuard`、`g_closing`、`PostSafe` / `PostOwned` 與 `CleanupThemeResources()`，補齊 `TrayAdd()` 的 `DestroyIcon`、`LVSIL_STATE` / `g_rowsIl` / `Gdiplus::Bitmap` 釋放與 `GdiplusShutdown`，確保退出時無資源洩漏與孤兒執行緒。
+  - `FindTool()` 對不帶路徑的工具名改為僅搜尋環境變數 `PATH`，緩解 exe 同目錄劫持風險。
+- **文件同步**：更新 `docs\ARCHITECTURE.md`、`docs\SECURITY.md` 與 `docs\CHANGELOG.md`。
+
+### 46. 全面改寫為 Rust（x64 原生 Win32）
+- **架構與工具鏈遷移**：
+  - 移除舊 C++ 原始檔，改以 Rust（`x86_64-pc-windows-msvc`）搭配 `windows-sys 0.61.2`（Win32 API + GDI+ Flat API）完整 1:1 改寫為 6 個模組：`src\winapi_ext.rs`、`src\state.rs`、`src\theme.rs`、`src\settings.rs`、`src\runner.rs`、`src\main.rs`。
+  - 新增 `Cargo.toml`、`.cargo\config.toml`（`+crt-static` 靜態 CRT）、`build.rs`（自動尋找 Windows SDK `rc.exe` 產生時間戳 `VERSIONINFO` 並內嵌資源）、`src\app.manifest`（Common Controls v6 + `asInvoker` + `PerMonitorV2`）與根目錄 `LICENSE`（MIT License）。
+  - 更新 `build.bat` 改由 `cargo build --release --target x86_64-pc-windows-msvc --offline` 產出 `build\github_repo_backup_x64.exe` 與 `.sha256`（LTO + strip，執行檔約 765 KB，零外部執行階段 DLL 依賴）。
+- **功能與加固完整保留**：
+  - 完整保留 7 個分頁、10 組深／淺佈景主題、Per-Monitor DPI v2、多帳號管理、Ctrl/Shift 勾選、雙擊就地改名、公開狀態暫存與套用、Release 掃描／下載、刪除專案、Clone URL 複製＋氣泡提示、備份記錄 7 色分組與資源回收筒刪除、排程與系統匣常駐、單一執行個體防呆，以及所有 P0/P1 加固項目。
+  - 新增 6 項 Rust 單元測試（`cargo test` 全數通過），驗證 `quote_arg()` Windows `CommandLineToArgvW` 往復跳脫、XML 跳脫／解析／`patch_theme`、版本比對、備份清理過濾與本地時間轉換。
+
+### 47. 「備份記錄」頁新增複製至指定路徑功能
+- 下方按鈕列新增紫色「複製到…」按鈕（`IDC_HIST_COPY`），並於清單列支援右鍵選單「複製到指定路徑…」。
+- 支援點選（反白）單筆／多筆或勾選多筆備份檔，選擇目標資料夾後於背景複製並寫入「執行記錄」，內建同資料夾防呆與同名檔案覆蓋確認。
+
+### 48. 防毒啟發式誤判降噪與修復 `RefCell` 重入閃退
+- `apply_auto_start()` 改為先以 `KEY_QUERY_VALUE` 唯讀檢查 `HKCU\...\Run`，狀態已吻合時不再開啟 `KEY_SET_VALUE` 或呼叫 `RegDeleteValueW`。
+- `run_cmd()` 與 `login()` 移除 `CREATE_SUSPENDED` / `ResumeThread`，改為正常建立子程序後立即納入 Job Object。
+- `Cargo.toml` Release 改為 `strip = "debuginfo"`。
+- 全面重構所有 `UI.with(...)` 借用範圍（`show_page`、`load_settings`、`save_settings`、`WM_REPOS`、`sort_repos`、`fill_history` 等），確保釋放 `RefCell` 借用後才呼叫 Win32 視窗訊息 API，並將 `DRAW_ACCTS` 獨立隔離、新增 `std::panic::set_hook` 記錄與提示，徹底修復真實桌面啟動時因 `NM_CUSTOMDRAW` 同步重入導致 `0xc0000409` 閃退的問題。

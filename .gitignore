@@ -1,5 +1,6 @@
 *.exe
 *.manifest
+!src/app.manifest
 *.obj
 *.res
 *.xml
@@ -8,3 +9,4 @@ version.h
 
 logs/
 build/
+target/

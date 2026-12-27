@@ -2,7 +2,7 @@
 
 備份自己 GitHub 專案的 Windows 小程式。可勾選要備份的專案，每個專案壓縮成 `.7z`。
 
-- 原生 Win32 程式，用 MSVC 編譯，介面為正體中文。
+- 原生 Win32 程式，使用 Rust (`x86_64-pc-windows-msvc`) 編譯，介面為正體中文，專案採用 `MIT License`（見根目錄 [LICENSE](../LICENSE)）。
 - 靠外部工具 `gh`、`git`、`7z` 運作，程式本身不存 token。
 
 ## 功能
@@ -38,7 +38,7 @@
 
 1. 執行 `build\github_repo_backup_x64.exe`。
 2. 按右上角「登入 GitHub」，在瀏覽器輸入程式顯示並複製好的代碼完成授權。
-3. 在「專案備份」頁勾選專案，按「開始備份」。進度在「執行記錄」頁；「備份記錄」頁列出備份資料夾內已有的壓縮檔（時間、專案名稱、大小、檔名），預設依專案名稱、時間（舊到新）排序，點標題可改排序，不同專案以不同底色區分；可勾選後刪除（移到資源回收筒），也可一鍵開啟資料夾。按「停止」會立即終止目前的複製／壓縮並刪除未完成的壓縮檔；單一步驟超過 60 分鐘視為逾時失敗。
+3. 在「專案備份」頁勾選專案，按「開始備份」。進度在「執行記錄」頁；「備份記錄」頁列出備份資料夾內已有的壓縮檔（時間、專案名稱、大小、檔名），預設依專案名稱、時間（舊到新）排序，點標題可改排序，不同專案以不同底色區分；可勾選後刪除（移到資源回收筒）、點選或勾選後按「複製到…」（或於清單列按右鍵「複製到指定路徑…」）複製到指定資料夾，也可一鍵開啟資料夾。按「停止」會立即終止目前的複製／壓縮並刪除未完成的壓縮檔；單一步驟超過 60 分鐘視為逾時失敗。
 4. 「設定」頁可改備份資料夾（預設 `D:\GitHubBackup`）、各工具路徑（每項都有「瀏覽…」按鈕可選檔）、授權有效天數、開機自動啟動。
 5. 「版權」頁顯示作者、授權說明、專案網址，右下角有 bob.tw logo。「排程」頁可設定自動備份，下方有「立即執行備份」與「儲存設定」。程式需保持開啟（或縮在系統匣）才會執行；開啟時若已過排程時間且當天尚未備份，會立即補跑一次。
 
@@ -63,13 +63,20 @@
 
 ## 編譯
 
-需要 Visual Studio Build Tools 2022（C++ 桌面開發工作負載）。
+需要 Rust 工具鏈（`x86_64-pc-windows-msvc`）與 Visual Studio Build Tools 2022（提供 MSVC linker 與 Windows SDK `rc.exe`）。
 
 ```powershell
 build.bat
 ```
 
-`build.bat` 內的 Visual Studio 路徑是寫死的（`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`），安裝位置不同請自行修改。輸出 `build\github_repo_backup_x64.exe` 與 `.exe.sha256`，使用靜態 C 執行階段，不需另裝 VC++ 可轉散發套件。版本號取自系統日期，日期順序須為 年/月/日，前面帶星期（如 `週二 2026/12/22`）也可以。
+或直接使用 Cargo 建置與執行單元測試：
+
+```powershell
+cargo test --target x86_64-pc-windows-msvc
+cargo build --release --target x86_64-pc-windows-msvc
+```
+
+`build.bat` 會自動呼叫 Cargo 編譯 64 位元 release 執行檔（啟用 LTO 與 `+crt-static` 靜態 C 執行階段，不需另裝 VC++ 可轉散發套件），輸出 `build\github_repo_backup_x64.exe` 與 `.exe.sha256`。版本號由 `build.rs` 透過系統本地日期產生（`YYYYMMDD_HHMMSS`）。
 
 ### 簽章與檔案資訊
 

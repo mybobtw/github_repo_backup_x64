@@ -113,7 +113,11 @@ github_repo_backup_x64 的需求，依提出順序整理。狀態欄為目前實
 | 建置成功後自動產生執行檔的 SHA256 檔 | 完成（成功路徑已驗證，失敗路徑未實測） |
 | 複製 Clone URL 後顯示提示訊息 | 完成（使用者實測 OK） |
 | exe 加入簽章與檔案資訊 | 完成（自簽憑證；簽章與 SHA256 已驗證） |
-| 檢查是否有木馬行為 | 完成（未發現；防毒掃描未做，見 `SECURITY.md`） |
+| 檢查是否有木馬行為 | 完成（未發現；Windows Defender 實機掃描 `found no threats`，見 `SECURITY.md`） |
+| 全面改寫為 Rust（`x86_64-pc-windows-msvc`）並完成 P0/P1 穩定性、安全性、效能加固 | 完成（6 個模組、6 項單元測試全過、桌面實機啟動載入 2 帳號 27 專案正常） |
+| 「備份記錄」頁點選／勾選備份記錄複製到指定路徑（按鈕＋右鍵選單） | 完成（含同目錄防呆與同名覆蓋確認） |
+| 防毒啟發式誤判降噪（`Run` 鍵唯讀檢查、移除 `CREATE_SUSPENDED`、`strip = "debuginfo"`） | 完成（Windows Defender 掃描通過，自簽憑證與 DigiCert 時間戳記簽章完成） |
+| 根目錄提供 `MIT License` (`LICENSE`) | 完成 |
 
 ## 三、待確認
 
