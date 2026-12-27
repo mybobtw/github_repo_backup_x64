@@ -303,3 +303,6 @@
 ### 49. 修復 exFAT 磁碟上備份暫存目錄含唯讀 `.git` 檔無法刪除導致後續備份失敗
 - `src\runner.rs` 新增 `remove_dir_all_force()`：遞迴清除檔案唯讀屬性（如 `git clone` 產生的 `.git\objects\pack\*.pack/*.idx/*.rev`）後再刪除，並含 3 次 100 ms 短暫鎖檔重試，解決 Rust `std::fs::remove_dir_all()` 在 exFAT 磁碟無法刪除唯讀檔導致殘留 `_tmp_<owner>` 進而讓下次 `gh repo clone` 失敗的問題。
 - 新增單元測試 `remove_dir_all_force_deletes_readonly_tree` 實測驗證唯讀 `.git\objects\pack` 樹狀目錄清除。
+
+### 50. 清理不必要檔案
+- 移除未參與建置的 `src\github-one_github-one.svg`、過渡性差異檔 `docs\DIFF_*.md`、空目錄 `.claude\` 與本機測試日誌 `build\logs\`，保持倉庫精簡。
